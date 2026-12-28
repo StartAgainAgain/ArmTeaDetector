@@ -77,17 +77,34 @@ class BaseArmDriver(ABC):
         ...
 
     @abstractmethod
-    def gripper_set_position(self, position: int = 500, block: bool = True) -> Tuple[bool, str]:
+    def gripper_set_position(
+        self, position: int = 500, speed: int = 50, force: int = 50, block: bool = True
+    ) -> Tuple[bool, str]:
         ...
+
+    def get_gripper_position(self) -> Tuple[bool, int]:
+        return False, 0
 
 
 class RealManArmDriver(BaseArmDriver):
-    """基于睿尔曼官方 Python SDK (Robotic_Arm) 的 TCP 直连驱动，适配 RM65 (6轴) 与 RM75 (7轴)。"""
+    """基于睿尔曼官方 Python SDK (Robotic_Arm) 的 TCP 直连驱动，适配 RM65 (6轴) 与 RM75 (7轴) 及知行 Modbus RTU 夹爪。"""
+
+    # 知行夹爪 (90D / CTAG2F90 系列) 标准 Modbus RTU 寄存器地址
+    ZX_PORT = 1            # 机械臂末端接口板 RS485
+    ZX_BAUDRATE = 115200
+    ZX_SLAVE_ID = 1
+    ZX_REG_INIT = 0x0100   # 写 1 使能/找零初始化
+    ZX_REG_POS = 0x0103    # 目标位置 (0=闭合, 1000=最大张开)
+    ZX_REG_SPEED = 0x0104  # 速度 (1~100)
+    ZX_REG_FORCE = 0x0105  # 力度 (1~100)
+    ZX_REG_TRIG = 0x0108   # 写 1 触发运动
 
     def __init__(self, arm_id: ArmId, ip: str, port: int = 8080):
         super().__init__(arm_id, ip, port)
         self._arm = None
         self._handle = None
+        self._zx_initialized = False
+        self._last_gripper_pos = 1000
 
     def connect(self) -> Tuple[bool, str]:
         with self._lock:
@@ -99,16 +116,99 @@ class RealManArmDriver(BaseArmDriver):
             try:
                 if self._arm is not None:
                     self.disconnect()
-                self._arm = RoboticArm(rm_thread_mode_e.RM_TRIPLE_MODE_E)
-                self._handle = self._arm.rm_create_robot_arm(self.ip, self.port)
+                # 首次连接失败时自动短暂重试 1 次，避免控制器刚释放旧 TCP 连接时偶发握手失败
+                last_handle = None
+                for attempt in range(2):
+                    self._arm = RoboticArm(rm_thread_mode_e.RM_TRIPLE_MODE_E)
+                    last_handle = self._arm.rm_create_robot_arm(self.ip, self.port)
+                    if last_handle is not None and getattr(last_handle, "id", -1) >= 0:
+                        break
+                    self._arm = None
+                    if attempt == 0:
+                        time.sleep(0.5)
+
+                self._handle = last_handle
                 if self._handle is None or getattr(self._handle, "id", -1) < 0:
                     self._connected = False
                     return False, f"{self.arm_id.display_name} 连接失败 ({self.ip}:{self.port})"
                 self._connected = True
-                return True, f"{self.arm_id.display_name} 已连接 ({self.ip}:{self.port}, handle={self._handle.id})"
+                # 自动确保末端 24V 供电与 RS485 Modbus RTU 主站模式，并探测知行夹爪
+                grip_note = self._setup_zhixing_modbus()
+                return True, f"{self.arm_id.display_name} 已连接 ({self.ip}:{self.port}) | {grip_note}"
             except Exception as exc:
                 self._connected = False
                 return False, f"{self.arm_id.display_name} 连接异常: {exc}"
+
+    def _setup_zhixing_modbus(self) -> str:
+        """配置末端 24V 电源与 Modbus RTU (port=1, 115200)，若检测到知行夹爪则自动确认使能。"""
+        if self._arm is None:
+            return "未初始化夹爪"
+        try:
+            from Robotic_Arm.rm_robot_interface import rm_peripheral_read_write_params_t
+
+            self._arm.rm_set_tool_voltage(3)  # 3 = 24V
+            self._arm.rm_set_modbus_mode(self.ZX_PORT, self.ZX_BAUDRATE, 2)
+            p_read = rm_peripheral_read_write_params_t(
+                port=self.ZX_PORT, address=self.ZX_REG_INIT, device=self.ZX_SLAVE_ID, num=1
+            )
+            ret, val = self._arm.rm_read_holding_registers(p_read)
+            if ret == 0:
+                if val == 0:
+                    self._arm.rm_write_single_register(p_read, 1)
+                self._zx_initialized = True
+                return "知行夹爪在线(Modbus RTU)"
+            self._zx_initialized = False
+            return "未检测到末端知行夹爪"
+        except Exception as exc:
+            self._zx_initialized = False
+            return f"夹爪探测跳过({exc})"
+
+    def _zhixing_move(self, position: int, speed: int = 50, force: int = 50, block: bool = True) -> Tuple[bool, str]:
+        """通过三代控制器 Modbus RTU 寄存器控制知行夹爪开合。"""
+        with self._lock:
+            if not self._connected or self._arm is None:
+                return False, f"{self.arm_id.display_name} 未连接"
+            try:
+                from Robotic_Arm.rm_robot_interface import rm_peripheral_read_write_params_t
+
+                # 将 UI/配置中的 1~1000 或 1~100 统一归一化为知行 1~100 档位
+                spd = speed if speed <= 100 else max(1, min(100, int(round(speed / 10.0))))
+                frc = force if force <= 100 else max(1, min(100, int(round(force / 10.0))))
+                pos = max(0, min(1000, int(position)))
+
+                if not self._zx_initialized:
+                    self._arm.rm_set_tool_voltage(3)
+                    self._arm.rm_set_modbus_mode(self.ZX_PORT, self.ZX_BAUDRATE, 2)
+                    p_init = rm_peripheral_read_write_params_t(
+                        port=self.ZX_PORT, address=self.ZX_REG_INIT, device=self.ZX_SLAVE_ID, num=1
+                    )
+                    ret_i, val_i = self._arm.rm_read_holding_registers(p_init)
+                    if ret_i != 0:
+                        return False, f"{self.arm_id.display_name} 末端未检测到知行夹爪（Modbus 无应答）"
+                    if val_i == 0:
+                        self._arm.rm_write_single_register(p_init, 1)
+                        time.sleep(0.8)
+                    self._zx_initialized = True
+
+                for addr, val in (
+                    (self.ZX_REG_POS, pos),
+                    (self.ZX_REG_SPEED, spd),
+                    (self.ZX_REG_FORCE, frc),
+                    (self.ZX_REG_TRIG, 1),
+                ):
+                    p = rm_peripheral_read_write_params_t(
+                        port=self.ZX_PORT, address=addr, device=self.ZX_SLAVE_ID, num=1
+                    )
+                    ret = self._arm.rm_write_single_register(p, val)
+                    if ret != 0:
+                        return False, f"知行夹爪写寄存器 0x{addr:04X} 失败，错误码: {ret}"
+
+                self._last_gripper_pos = pos
+                if block:
+                    time.sleep(0.6)
+                return True, f"{self.arm_id.display_name} 知行夹爪已执行 -> 位置:{pos}, 速度:{spd}%, 力度:{frc}%"
+            except Exception as exc:
+                return False, f"知行夹爪控制异常: {exc}"
 
     def disconnect(self) -> None:
         with self._lock:
@@ -123,6 +223,7 @@ class RealManArmDriver(BaseArmDriver):
             self._handle = None
             self._connected = False
             self._drag_teaching = False
+            self._zx_initialized = False
 
     def _validate_joints(self, joints: List[float]) -> Optional[str]:
         if len(joints) != self.dof:
@@ -225,44 +326,37 @@ class RealManArmDriver(BaseArmDriver):
                 return False, f"清除报错异常: {exc}"
 
     def gripper_pick(self, speed: int = 500, force: int = 300, block: bool = True) -> Tuple[bool, str]:
-        with self._lock:
-            if not self._connected or self._arm is None:
-                return False, f"{self.arm_id.display_name} 未连接"
-            try:
-                s = max(1, min(1000, int(speed)))
-                f = max(50, min(1000, int(force)))
-                ret = self._arm.rm_set_gripper_pick(s, f, block, 10)
-                if ret == 0:
-                    return True, "知行夹爪夹紧完成"
-                return False, f"夹爪夹紧失败，错误码: {ret}"
-            except Exception as exc:
-                return False, f"夹爪夹紧异常: {exc}"
+        """知行夹爪夹紧（目标位置 0）。"""
+        return self._zhixing_move(position=0, speed=speed, force=force, block=block)
 
     def gripper_release(self, speed: int = 500, block: bool = True) -> Tuple[bool, str]:
-        with self._lock:
-            if not self._connected or self._arm is None:
-                return False, f"{self.arm_id.display_name} 未连接"
-            try:
-                s = max(1, min(1000, int(speed)))
-                ret = self._arm.rm_set_gripper_release(s, block, 10)
-                if ret == 0:
-                    return True, "知行夹爪松开完成"
-                return False, f"夹爪松开失败，错误码: {ret}"
-            except Exception as exc:
-                return False, f"夹爪松开异常: {exc}"
+        """知行夹爪松开（目标位置 1000）。"""
+        return self._zhixing_move(position=1000, speed=speed, force=50, block=block)
 
-    def gripper_set_position(self, position: int = 500, block: bool = True) -> Tuple[bool, str]:
+    def gripper_set_position(
+        self, position: int = 500, speed: int = 50, force: int = 50, block: bool = True
+    ) -> Tuple[bool, str]:
+        """知行夹爪移动到指定开合度（0=全闭 ~ 1000=全开，速度 1~100，力度 1~100）。"""
+        return self._zhixing_move(position=position, speed=speed, force=force, block=block)
+
+    def get_gripper_position(self) -> Tuple[bool, int]:
         with self._lock:
-            if not self._connected or self._arm is None:
-                return False, f"{self.arm_id.display_name} 未连接"
+            if not self._connected or self._arm is None or not self._zx_initialized:
+                return False, self._last_gripper_pos
             try:
-                pos = max(0, min(1000, int(position)))
-                ret = self._arm.rm_set_gripper_position(pos, block, 10)
+                from Robotic_Arm.rm_robot_interface import rm_peripheral_read_write_params_t
+
+                p = rm_peripheral_read_write_params_t(
+                    port=self.ZX_PORT, address=self.ZX_REG_POS, device=self.ZX_SLAVE_ID, num=1
+                )
+                ret, val = self._arm.rm_read_holding_registers(p)
                 if ret == 0:
-                    return True, f"知行夹爪移动至 {pos}"
-                return False, f"夹爪位置设置失败，错误码: {ret}"
-            except Exception as exc:
-                return False, f"夹爪位置设置异常: {exc}"
+                    pos = max(0, min(1000, int(val)))
+                    self._last_gripper_pos = pos
+                    return True, pos
+            except Exception:
+                pass
+            return True, self._last_gripper_pos
 
 
 class MockArmDriver(BaseArmDriver):
@@ -355,11 +449,16 @@ class MockArmDriver(BaseArmDriver):
         self._gripper_pos = 1000
         return True, f"[模拟] {self.arm_id.display_name} 知行夹爪松开"
 
-    def gripper_set_position(self, position: int = 500, block: bool = True) -> Tuple[bool, str]:
+    def gripper_set_position(
+        self, position: int = 500, speed: int = 50, force: int = 50, block: bool = True
+    ) -> Tuple[bool, str]:
         if block:
             time.sleep(0.1)
         self._gripper_pos = max(0, min(1000, int(position)))
-        return True, f"[模拟] {self.arm_id.display_name} 知行夹爪位置 -> {self._gripper_pos}"
+        return True, f"[模拟] {self.arm_id.display_name} 知行夹爪位置 -> {self._gripper_pos} (速度:{speed}%, 力度:{force}%)"
+
+    def get_gripper_position(self) -> Tuple[bool, int]:
+        return self._connected, self._gripper_pos
 
 
 class DualArmManager:

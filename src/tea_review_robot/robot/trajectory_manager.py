@@ -147,31 +147,53 @@ class TrajectoryManager:
     # ------------------------------------------------------------------
     # 初始位置快速设置
     # ------------------------------------------------------------------
-    def record_home_position(self, arm_id: ArmId) -> Tuple[bool, str]:
+    def record_home_position(
+        self,
+        arm_id: ArmId,
+        gripper_speed: int = 50,
+        gripper_force: int = 40,
+    ) -> Tuple[bool, str]:
         drv = self.arm_manager.get_arm(arm_id)
         ok, joints = drv.get_joint_degrees()
         if not ok or len(joints) != arm_id.dof:
             return False, f"读取 {arm_id.display_name} 当前关节角失败，请确认已连接"
+
+        steps = [
+            TrajectoryStep(
+                step_type=StepType.JOINT_MOVE.value,
+                joints=joints,
+                speed=self.arm_manager.arm_cfg.default_speed,
+                note="初始位置",
+            )
+        ]
+
+        grip_ok, grip_pos = drv.get_gripper_position()
+        grip_note = "（未检测到夹爪，仅记录关节角）"
+        if grip_ok:
+            steps.append(
+                TrajectoryStep(
+                    step_type=StepType.GRIPPER_POS.value,
+                    position=grip_pos,
+                    speed=gripper_speed,
+                    force=gripper_force,
+                    note=f"初始夹爪开合度({grip_pos})",
+                )
+            )
+            grip_note = f" | 初始夹爪开合度: {grip_pos}"
+
         traj_name = f"__HOME_{arm_id.value.upper()}__"
         traj = Trajectory(
             name=traj_name,
             arm_id=arm_id.value,
             dof=arm_id.dof,
             mode=TrajectoryMode.WAYPOINT.value,
-            steps=[
-                TrajectoryStep(
-                    step_type=StepType.JOINT_MOVE.value,
-                    joints=joints,
-                    speed=self.arm_manager.arm_cfg.default_speed,
-                    note="初始位置",
-                )
-            ],
-            description=f"{arm_id.display_name} 初始位置",
+            steps=steps,
+            description=f"{arm_id.display_name} 初始位置（含夹爪）",
         )
         self.save_trajectory(traj)
         slot = OperationSlot.ARM1_HOME if arm_id == ArmId.ARM1_RM65 else OperationSlot.ARM2_HOME
         self.bind_operation(slot, traj_name, sample_id=self.GLOBAL_KEY)
-        return True, f"已设置 {arm_id.display_name} 初始位置: {joints}"
+        return True, f"已设置 {arm_id.display_name} 初始位置: {joints}{grip_note}"
 
     def clear_home_position(self, arm_id: ArmId) -> Tuple[bool, str]:
         slot = OperationSlot.ARM1_HOME if arm_id == ArmId.ARM1_RM65 else OperationSlot.ARM2_HOME
@@ -240,6 +262,18 @@ class TrajectoryManager:
             remain = interval - elapsed
             if remain > 0:
                 self._rec_stop_event.wait(remain)
+
+    def get_recording_stats(self) -> Tuple[int, int]:
+        """返回当前连续录制的总步数与其中包含的夹爪动作数。"""
+        with self._lock:
+            total = len(self._rec_steps)
+            grip_cnt = sum(
+                1
+                for s in self._rec_steps
+                if s.step_type
+                in (StepType.GRIPPER_PICK.value, StepType.GRIPPER_RELEASE.value, StepType.GRIPPER_POS.value)
+            )
+            return total, grip_cnt
 
     def insert_recording_step(self, step: TrajectoryStep) -> Tuple[bool, str]:
         """在连续录制过程中插入知行夹爪动作或等待节点。"""
@@ -428,7 +462,12 @@ class TrajectoryManager:
                     block=True,
                 )
             elif st == StepType.GRIPPER_POS.value:
-                ok, msg = drv.gripper_set_position(position=step.position, block=True)
+                ok, msg = drv.gripper_set_position(
+                    position=step.position,
+                    speed=step.speed or 50,
+                    force=step.force or 50,
+                    block=True,
+                )
             elif st == StepType.WAIT.value:
                 wait_s = max(0.0, float(step.duration))
                 if stop_event is not None:

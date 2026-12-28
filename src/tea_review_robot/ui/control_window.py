@@ -1,4 +1,4 @@
-"""控制 UI 窗口（操作端：UML 流程控制、双模式拖拽路径示教与操作绑定、规则与设备配置、三路 D405 预览）。"""
+"""控制 UI 窗口（操作端 — 清爽卡片式分步引导 + 录制模式切换 + 3路 D405 实时预览）。"""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from qtpy.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -24,8 +25,10 @@ from qtpy.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSlider,
     QSpinBox,
     QSplitter,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -75,7 +78,6 @@ class ControlWindow(QMainWindow):
         self.controller = controller
         self.display_win = display_win
 
-        # 关键路点模式暂存步骤
         self._wp_steps: List[TrajectoryStep] = []
         self._last_wrist_code: str = ""
 
@@ -89,68 +91,78 @@ class ControlWindow(QMainWindow):
         self._refresh_trajectory_list()
         self._refresh_binding_table()
         self._load_settings_to_ui()
-        self._update_workflow_buttons(self.controller.stage)
+        self._sync_stage_view(self.controller.stage)
 
-        # 定时刷新 3 路相机预览、关节角与状态栏
         self._ui_timer = QTimer(self)
         self._ui_timer.timeout.connect(self._on_ui_tick)
         self._ui_timer.start(120)
 
     # ==================================================================
-    # UI 构建
+    # 整体骨架
     # ==================================================================
     def _build_ui(self) -> None:
         central = QWidget()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
-        root.setContentsMargins(10, 8, 10, 8)
-        root.setSpacing(8)
+        root.setContentsMargins(12, 10, 12, 10)
+        root.setSpacing(10)
 
-        # ---- 顶部设备状态与安全控制栏 ----
-        top_bar = QHBoxLayout()
-        self.lbl_arm1_status = QLabel("1号臂 RM65: 未连接")
-        self.lbl_arm2_status = QLabel("2号臂 RM75: 未连接")
-        self.lbl_cam_status = QLabel("D405相机: 初始化中")
-        for lbl in (self.lbl_arm1_status, self.lbl_arm2_status, self.lbl_cam_status):
-            lbl.setStyleSheet("padding:4px 8px; background:#e5e7eb; border-radius:4px; font-weight:bold;")
+        # ---- 1. 顶部深色导航与状态栏 ----
+        nav = QFrame()
+        nav.setObjectName("topNavBar")
+        nav_l = QHBoxLayout(nav)
+        nav_l.setContentsMargins(14, 8, 14, 8)
+        nav_l.setSpacing(10)
+
+        brand = QLabel("🍵 珠茶审评控制终端")
+        brand.setObjectName("navBrand")
+
+        self.lbl_arm1_status = QLabel("● 1号臂 RM65: 检测中")
+        self.lbl_arm1_status.setObjectName("statusPillOff")
+        self.lbl_arm2_status = QLabel("● 2号臂 RM75: 检测中")
+        self.lbl_arm2_status.setObjectName("statusPillOff")
+        self.lbl_cam_status = QLabel("● D405: 0/3")
+        self.lbl_cam_status.setObjectName("statusPillInfo")
 
         btn_connect = QPushButton("连接双臂")
         btn_connect.setObjectName("btnSuccess")
         btn_connect.clicked.connect(self._on_connect_arms)
 
-        btn_home = QPushButton("双臂回初始位")
+        btn_home = QPushButton("回初始位")
+        btn_home.setObjectName("btnGhost")
         btn_home.clicked.connect(self.controller.move_arms_to_home)
 
-        btn_clear_err = QPushButton("清除报错")
-        btn_clear_err.setObjectName("btnSecondary")
+        btn_clear_err = QPushButton("清报错")
+        btn_clear_err.setObjectName("btnGhost")
         btn_clear_err.clicked.connect(self._on_clear_errors)
 
-        btn_show_disp = QPushButton("显示/置顶大屏窗口")
-        btn_show_disp.setObjectName("btnWarning")
+        btn_show_disp = QPushButton("大屏窗口")
+        btn_show_disp.setObjectName("btnGhost")
         btn_show_disp.clicked.connect(self._on_show_display_window)
 
         btn_estop = QPushButton("🛑 紧急停止")
         btn_estop.setObjectName("btnDanger")
         btn_estop.clicked.connect(self.controller.emergency_stop)
 
-        top_bar.addWidget(self.lbl_arm1_status)
-        top_bar.addWidget(self.lbl_arm2_status)
-        top_bar.addWidget(self.lbl_cam_status)
-        top_bar.addStretch()
-        top_bar.addWidget(btn_connect)
-        top_bar.addWidget(btn_home)
-        top_bar.addWidget(btn_clear_err)
-        top_bar.addWidget(btn_show_disp)
-        top_bar.addWidget(btn_estop)
-        root.addLayout(top_bar)
+        nav_l.addWidget(brand)
+        nav_l.addWidget(self.lbl_arm1_status)
+        nav_l.addWidget(self.lbl_arm2_status)
+        nav_l.addWidget(self.lbl_cam_status)
+        nav_l.addStretch()
+        nav_l.addWidget(btn_connect)
+        nav_l.addWidget(btn_home)
+        nav_l.addWidget(btn_clear_err)
+        nav_l.addWidget(btn_show_disp)
+        nav_l.addWidget(btn_estop)
+        root.addWidget(nav)
 
-        # ---- 主体左右分栏：左侧功能 Tab，右侧 3 路 D405 实时预览 ----
+        # ---- 2. 主体左右分栏 ----
         splitter = QSplitter(Qt.Horizontal)
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_workflow_tab(), "1. 流程控制（审评作业）")
-        self.tabs.addTab(self._build_trajectory_tab(), "2. 路径示教与操作绑定")
-        self.tabs.addTab(self._build_settings_tab(), "3. 检测规则与系统配置")
+        self.tabs.addTab(self._build_workflow_tab(), "流程控制")
+        self.tabs.addTab(self._build_trajectory_tab(), "路径示教与绑定")
+        self.tabs.addTab(self._build_settings_tab(), "规则与系统配置")
 
         cam_panel = self._build_camera_preview_panel()
         splitter.addWidget(self.tabs)
@@ -160,306 +172,493 @@ class ControlWindow(QMainWindow):
         root.addWidget(splitter, 1)
 
     # ------------------------------------------------------------------
-    # Tab 1: UML 流程控制
+    # Tab 1: 流程控制（分步引导卡片，零按钮堆砌）
     # ------------------------------------------------------------------
     def _build_workflow_tab(self) -> QWidget:
         w = QWidget()
         layout = QVBoxLayout(w)
+        layout.setContentsMargins(2, 4, 2, 2)
+        layout.setSpacing(12)
 
-        # 茶样选择组
-        grp_sample = QGroupBox("茶样选择与轮次管理")
-        hl = QHBoxLayout(grp_sample)
-        self.lbl_round = QLabel("当前：第 1 轮")
-        self.lbl_round.setStyleSheet("font-weight:bold; color:#1d4ed8;")
+        # 1) 顶部茶样选择卡片
+        card_sample = QFrame()
+        card_sample.setObjectName("panelCard")
+        sl = QHBoxLayout(card_sample)
+        sl.setContentsMargins(16, 12, 16, 12)
+        sl.setSpacing(10)
+
+        self.lbl_round = QLabel("第 1 轮")
+        self.lbl_round.setStyleSheet(
+            "background:#dbeafe; color:#1d4ed8; font-weight:700; padding:5px 12px; border-radius:6px;"
+        )
         self.cmb_sample = QComboBox()
-        self.cmb_sample.setMinimumWidth(180)
-        btn_start_sample = QPushButton("开始检测所选茶样")
-        btn_start_sample.setObjectName("btnSuccess")
-        btn_start_sample.clicked.connect(self._on_start_selected_sample)
+        self.cmb_sample.setMinimumWidth(190)
 
-        btn_add_sample = QPushButton("+ 新增茶样")
-        btn_add_sample.setObjectName("btnSecondary")
-        btn_add_sample.clicked.connect(self._on_add_sample)
+        btn_switch = QPushButton("切换/开始检测该茶样")
+        btn_switch.setObjectName("btnSuccess")
+        btn_switch.clicked.connect(self._on_start_selected_sample)
 
-        btn_new_round = QPushButton("开启新一轮复做")
-        btn_new_round.setObjectName("btnWarning")
-        btn_new_round.clicked.connect(self._on_new_round)
+        btn_add = QPushButton("+ 新增茶样")
+        btn_add.setObjectName("btnSecondary")
+        btn_add.clicked.connect(self._on_add_sample)
 
-        hl.addWidget(self.lbl_round)
-        hl.addWidget(QLabel("选择茶样："))
-        hl.addWidget(self.cmb_sample)
-        hl.addWidget(btn_start_sample)
-        hl.addWidget(btn_add_sample)
-        hl.addStretch()
-        hl.addWidget(btn_new_round)
-        layout.addWidget(grp_sample)
+        btn_round = QPushButton("开启新一轮复做")
+        btn_round.setObjectName("btnWarning")
+        btn_round.clicked.connect(self._on_new_round)
 
-        # 当前阶段与倒计时
-        grp_status = QGroupBox("当前流程状态与倒计时")
-        vl_st = QVBoxLayout(grp_status)
-        st_row = QHBoxLayout()
-        self.lbl_wf_stage = QLabel("当前阶段：就绪 / 选择茶样")
-        self.lbl_wf_stage.setStyleSheet("font-size:16px; font-weight:bold; color:#0f766e;")
-        self.lbl_wf_countdown = QLabel("倒计时：--:--")
-        self.lbl_wf_countdown.setStyleSheet("font-size:16px; font-weight:bold; color:#b45309;")
-        self.btn_skip_wait = QPushButton("跳过当前等待（调试/演示）")
-        self.btn_skip_wait.setObjectName("btnWarning")
-        self.btn_skip_wait.setEnabled(False)
+        sl.addWidget(self.lbl_round)
+        sl.addWidget(QLabel("当前茶样："))
+        sl.addWidget(self.cmb_sample)
+        sl.addWidget(btn_switch)
+        sl.addWidget(btn_add)
+        sl.addStretch()
+        sl.addWidget(btn_round)
+        layout.addWidget(card_sample)
+
+        # 2) 核心分步引导卡片（Hero Card）
+        hero = QFrame()
+        hero.setObjectName("heroCard")
+        hl = QVBoxLayout(hero)
+        hl.setContentsMargins(22, 18, 22, 20)
+        hl.setSpacing(14)
+
+        head_row = QHBoxLayout()
+        title_box = QVBoxLayout()
+        title_box.setSpacing(4)
+        self.lbl_wf_stage = QLabel("就绪 / 请选择茶样开始检测")
+        self.lbl_wf_stage.setObjectName("heroStageTitle")
+        self.lbl_wf_hint = QLabel("系统将按 UML 流程图逐步引导完成：原茶拍摄 → 双臂投茶注水静泡 → 成品拍摄 → AI 审评。")
+        self.lbl_wf_hint.setObjectName("heroHint")
+        self.lbl_wf_hint.setWordWrap(True)
+        title_box.addWidget(self.lbl_wf_stage)
+        title_box.addWidget(self.lbl_wf_hint)
+
+        self.lbl_wf_countdown = QLabel("00:00")
+        self.lbl_wf_countdown.setObjectName("heroCountdown")
+        self.lbl_wf_countdown.setVisible(False)
+
+        head_row.addLayout(title_box, 1)
+        head_row.addWidget(self.lbl_wf_countdown)
+        hl.addLayout(head_row)
+
+        # 动态操作区：每个阶段只展示当前需要点击的 1~2 个按钮
+        self.stage_stack = QStackedWidget()
+        self.stage_stack.setMinimumHeight(76)
+
+        # Page 0: IDLE
+        p_idle = QWidget()
+        l0 = QHBoxLayout(p_idle)
+        l0.setContentsMargins(0, 6, 0, 0)
+        b_start = QPushButton("▶  开始检测当前所选茶样")
+        b_start.setObjectName("btnPrimaryLg")
+        b_start.clicked.connect(self._on_start_selected_sample)
+        l0.addWidget(b_start)
+        l0.addStretch()
+        self.stage_stack.addWidget(p_idle)
+
+        # Page 1: ASK_RAW_CAPTURE
+        p_raw_ask = QWidget()
+        l1 = QHBoxLayout(p_raw_ask)
+        l1.setContentsMargins(0, 6, 0, 0)
+        l1.setSpacing(12)
+        b_raw_y = QPushButton("📷  拍摄原茶 (Yes)")
+        b_raw_y.setObjectName("btnPrimaryLg")
+        b_raw_y.clicked.connect(lambda: self.controller.answer_capture_raw(True))
+        b_raw_n = QPushButton("暂不拍摄，返回 (No)")
+        b_raw_n.setObjectName("btnSecondaryLg")
+        b_raw_n.clicked.connect(lambda: self.controller.answer_capture_raw(False))
+        l1.addWidget(b_raw_y)
+        l1.addWidget(b_raw_n)
+        l1.addStretch()
+        self.stage_stack.addWidget(p_raw_ask)
+
+        # Page 2: CONFIRM_RAW_IMAGE
+        p_raw_cfm = QWidget()
+        l2 = QHBoxLayout(p_raw_cfm)
+        l2.setContentsMargins(0, 6, 0, 0)
+        l2.setSpacing(12)
+        b_rc_ok = QPushButton("✓  原茶图像清晰，确认通过")
+        b_rc_ok.setObjectName("btnPrimaryLg")
+        b_rc_ok.clicked.connect(lambda: self.controller.answer_confirm_raw(True))
+        b_rc_re = QPushButton("↻  重新拍摄原茶")
+        b_rc_re.setObjectName("btnWarningLg")
+        b_rc_re.clicked.connect(lambda: self.controller.answer_confirm_raw(False))
+        l2.addWidget(b_rc_ok)
+        l2.addWidget(b_rc_re)
+        l2.addStretch()
+        self.stage_stack.addWidget(p_raw_cfm)
+
+        # Page 3: ASK_FEED_TEA
+        p_feed = QWidget()
+        l3 = QHBoxLayout(p_feed)
+        l3.setContentsMargins(0, 6, 0, 0)
+        l3.setSpacing(12)
+        b_feed_y = QPushButton("🤖  确认投茶并启动双臂自动制样")
+        b_feed_y.setObjectName("btnPrimaryLg")
+        b_feed_y.clicked.connect(lambda: self.controller.answer_feed_tea(True))
+        b_feed_w = QPushButton("暂不投茶 (继续等待)")
+        b_feed_w.setObjectName("btnSecondaryLg")
+        b_feed_w.clicked.connect(lambda: self.controller.answer_feed_tea(False))
+        l3.addWidget(b_feed_y)
+        l3.addWidget(b_feed_w)
+        l3.addStretch()
+        self.stage_stack.addWidget(p_feed)
+
+        # Page 4: RUNNING / WAITING
+        p_run = QWidget()
+        l4 = QHBoxLayout(p_run)
+        l4.setContentsMargins(0, 6, 0, 0)
+        l4.setSpacing(12)
+        self.lbl_running_tip = QLabel("双臂自动运行中，请注意工作区安全...")
+        self.lbl_running_tip.setStyleSheet("font-size:14px; font-weight:600; color:#0369a1;")
+        self.btn_skip_wait = QPushButton("⏭  跳过当前等待（调试/演示）")
+        self.btn_skip_wait.setObjectName("btnWarningLg")
+        self.btn_skip_wait.setVisible(False)
         self.btn_skip_wait.clicked.connect(self.controller.skip_current_wait)
-        st_row.addWidget(self.lbl_wf_stage, 2)
-        st_row.addWidget(self.lbl_wf_countdown, 1)
-        st_row.addWidget(self.btn_skip_wait)
-        vl_st.addLayout(st_row)
-        layout.addWidget(grp_status)
+        l4.addWidget(self.lbl_running_tip)
+        l4.addSpacing(12)
+        l4.addWidget(self.btn_skip_wait)
+        l4.addStretch()
+        self.stage_stack.addWidget(p_run)
 
-        # UML 人工确认交互节点
-        grp_ops = QGroupBox("流程确认与执行指令（按 UML 流程图顺序引导）")
-        vl_ops = QVBoxLayout(grp_ops)
+        # Page 5: ASK_BREW_CAPTURE
+        p_brew_ask = QWidget()
+        l5 = QHBoxLayout(p_brew_ask)
+        l5.setContentsMargins(0, 6, 0, 0)
+        l5.setSpacing(12)
+        b_bw_y = QPushButton("📷  拍摄泡好的茶并同步大屏")
+        b_bw_y.setObjectName("btnPrimaryLg")
+        b_bw_y.clicked.connect(lambda: self.controller.answer_capture_brew(True))
+        b_bw_n = QPushButton("暂不拍摄 (等待)")
+        b_bw_n.setObjectName("btnSecondaryLg")
+        b_bw_n.clicked.connect(lambda: self.controller.answer_capture_brew(False))
+        l5.addWidget(b_bw_y)
+        l5.addWidget(b_bw_n)
+        l5.addStretch()
+        self.stage_stack.addWidget(p_brew_ask)
 
-        row1 = QHBoxLayout()
-        row1.addWidget(QLabel("步骤 A - 原茶拍摄与确认："))
-        self.btn_raw_yes = QPushButton("拍摄原茶 (Yes)")
-        self.btn_raw_yes.clicked.connect(lambda: self.controller.answer_capture_raw(True))
-        self.btn_raw_no = QPushButton("暂不拍摄 (No)")
-        self.btn_raw_no.setObjectName("btnSecondary")
-        self.btn_raw_no.clicked.connect(lambda: self.controller.answer_capture_raw(False))
-        self.btn_raw_confirm = QPushButton("图像确认通过 (Yes)")
-        self.btn_raw_confirm.setObjectName("btnSuccess")
-        self.btn_raw_confirm.clicked.connect(lambda: self.controller.answer_confirm_raw(True))
-        self.btn_raw_retake = QPushButton("重拍原茶 (No)")
-        self.btn_raw_retake.setObjectName("btnWarning")
-        self.btn_raw_retake.clicked.connect(lambda: self.controller.answer_confirm_raw(False))
-        for b in (self.btn_raw_yes, self.btn_raw_no, self.btn_raw_confirm, self.btn_raw_retake):
-            row1.addWidget(b)
-        row1.addStretch()
-        vl_ops.addLayout(row1)
+        # Page 6: CONFIRM_BREW_IMAGE
+        p_brew_cfm = QWidget()
+        l6 = QHBoxLayout(p_brew_cfm)
+        l6.setContentsMargins(0, 6, 0, 0)
+        l6.setSpacing(12)
+        b_ai_go = QPushButton("✨  确认成品并调用 AI (DeepSeek) 审评")
+        b_ai_go.setObjectName("btnPrimaryLg")
+        b_ai_go.clicked.connect(lambda: self.controller.answer_retake_brew(False))
+        b_bw_re = QPushButton("↻  重新拍摄成品茶")
+        b_bw_re.setObjectName("btnWarningLg")
+        b_bw_re.clicked.connect(lambda: self.controller.answer_retake_brew(True))
+        l6.addWidget(b_ai_go)
+        l6.addWidget(b_bw_re)
+        l6.addStretch()
+        self.stage_stack.addWidget(p_brew_cfm)
 
-        row2 = QHBoxLayout()
-        row2.addWidget(QLabel("步骤 B - 双臂自动制样："))
-        self.btn_feed_yes = QPushButton("确认投茶并执行双臂流程（1号臂识码/投茶/交界 → 2号臂接水/静泡/送观察区）")
-        self.btn_feed_yes.setObjectName("btnSuccess")
-        self.btn_feed_yes.clicked.connect(lambda: self.controller.answer_feed_tea(True))
-        self.btn_feed_wait = QPushButton("暂不投茶 (等待)")
-        self.btn_feed_wait.setObjectName("btnSecondary")
-        self.btn_feed_wait.clicked.connect(lambda: self.controller.answer_feed_tea(False))
-        row2.addWidget(self.btn_feed_yes)
-        row2.addWidget(self.btn_feed_wait)
-        row2.addStretch()
-        vl_ops.addLayout(row2)
+        # Page 7: COMPLETED
+        p_done = QWidget()
+        l7 = QHBoxLayout(p_done)
+        l7.setContentsMargins(0, 6, 0, 0)
+        l7.setSpacing(12)
+        b_next = QPushButton("▶  切换到下一茶样继续检测")
+        b_next.setObjectName("btnPrimaryLg")
+        b_next.clicked.connect(self._on_next_sample)
+        b_again = QPushButton("↻  重新检测当前茶样")
+        b_again.setObjectName("btnSecondaryLg")
+        b_again.clicked.connect(self._on_start_selected_sample)
+        l7.addWidget(b_next)
+        l7.addWidget(b_again)
+        l7.addStretch()
+        self.stage_stack.addWidget(p_done)
 
-        row3 = QHBoxLayout()
-        row3.addWidget(QLabel("步骤 C - 成品拍摄与 AI 审评："))
-        self.btn_brew_yes = QPushButton("拍摄泡好的茶并显示 (是)")
-        self.btn_brew_yes.clicked.connect(lambda: self.controller.answer_capture_brew(True))
-        self.btn_brew_retake = QPushButton("重拍成品 (是)")
-        self.btn_brew_retake.setObjectName("btnWarning")
-        self.btn_brew_retake.clicked.connect(lambda: self.controller.answer_retake_brew(True))
-        self.btn_brew_ai = QPushButton("确认成品并调用 AI (DeepSeek) 检测 (否重拍)")
-        self.btn_brew_ai.setObjectName("btnSuccess")
-        self.btn_brew_ai.clicked.connect(lambda: self.controller.answer_retake_brew(False))
-        for b in (self.btn_brew_yes, self.btn_brew_retake, self.btn_brew_ai):
-            row3.addWidget(b)
-        row3.addStretch()
-        vl_ops.addLayout(row3)
-        layout.addWidget(grp_ops)
+        hl.addWidget(self.stage_stack)
+        layout.addWidget(hero)
 
-        # 运行日志
-        grp_log = QGroupBox("系统运行日志")
-        vl_log = QVBoxLayout(grp_log)
+        # 3) 底部运行日志卡片
+        card_log = QFrame()
+        card_log.setObjectName("panelCard")
+        ll = QVBoxLayout(card_log)
+        ll.setContentsMargins(14, 10, 14, 12)
+        ll.setSpacing(8)
+        log_head = QHBoxLayout()
+        lbl_lt = QLabel("系统运行日志")
+        lbl_lt.setObjectName("sectionTitle")
+        btn_clr_log = QPushButton("清空")
+        btn_clr_log.setObjectName("btnSecondary")
+        btn_clr_log.clicked.connect(lambda: self.txt_log.clear())
+        log_head.addWidget(lbl_lt)
+        log_head.addStretch()
+        log_head.addWidget(btn_clr_log)
+
         self.txt_log = QPlainTextEdit()
+        self.txt_log.setObjectName("logBox")
         self.txt_log.setReadOnly(True)
-        vl_log.addWidget(self.txt_log)
-        layout.addWidget(grp_log, 1)
+        ll.addLayout(log_head)
+        ll.addWidget(self.txt_log, 1)
+        layout.addWidget(card_log, 1)
 
         return w
 
     # ------------------------------------------------------------------
-    # Tab 2: 路径示教与操作绑定
+    # Tab 2: 路径示教与操作绑定（录制模式切换 + 右侧双子页签）
     # ------------------------------------------------------------------
     def _build_trajectory_tab(self) -> QWidget:
         w = QWidget()
         root = QHBoxLayout(w)
+        root.setContentsMargins(2, 4, 2, 2)
+        root.setSpacing(12)
 
-        # --- 左半部分：拖拽示教与录制 ---
+        # --- 左列：机械臂控制 + 录制工作台 ---
         left_col = QVBoxLayout()
+        left_col.setSpacing(10)
 
-        grp_arm = QGroupBox("机械臂拖拽示教与夹爪控制")
+        # 机械臂与夹爪控制卡
+        grp_arm = QGroupBox("1. 机械臂拖动示教与知行夹爪")
         vl_arm = QVBoxLayout(grp_arm)
+        vl_arm.setSpacing(10)
 
-        sel_row = QHBoxLayout()
-        sel_row.addWidget(QLabel("目标机械臂："))
+        r1 = QHBoxLayout()
         self.cmb_teach_arm = QComboBox()
         self.cmb_teach_arm.addItem(ArmId.ARM1_RM65.display_name, ArmId.ARM1_RM65.value)
         self.cmb_teach_arm.addItem(ArmId.ARM2_RM75.display_name, ArmId.ARM2_RM75.value)
-        sel_row.addWidget(self.cmb_teach_arm)
-
         self.btn_drag_toggle = QPushButton("开启拖动示教")
         self.btn_drag_toggle.setObjectName("btnWarning")
         self.btn_drag_toggle.clicked.connect(self._on_toggle_drag_teach)
-        sel_row.addWidget(self.btn_drag_toggle)
+        r1.addWidget(self.cmb_teach_arm, 1)
+        r1.addWidget(self.btn_drag_toggle)
+        vl_arm.addLayout(r1)
 
+        self.lbl_joints = QLabel("关节角：--")
+        self.lbl_joints.setStyleSheet(
+            "font-family:monospace; background:#f8fafc; border:1px solid #e2e8f0; padding:6px 8px; border-radius:6px;"
+        )
+        vl_arm.addWidget(self.lbl_joints)
+
+        r2 = QHBoxLayout()
         btn_set_home = QPushButton("设为初始位置")
         btn_set_home.setObjectName("btnSuccess")
         btn_set_home.clicked.connect(self._on_set_home_pos)
-        sel_row.addWidget(btn_set_home)
-
         btn_clr_home = QPushButton("清除初始位")
         btn_clr_home.setObjectName("btnSecondary")
         btn_clr_home.clicked.connect(self._on_clear_home_pos)
-        sel_row.addWidget(btn_clr_home)
-        vl_arm.addLayout(sel_row)
+        r2.addWidget(btn_set_home)
+        r2.addWidget(btn_clr_home)
+        r2.addStretch()
+        vl_arm.addLayout(r2)
 
-        self.lbl_joints = QLabel("当前关节角：--")
-        self.lbl_joints.setStyleSheet("font-family:monospace; background:#f1f5f9; padding:5px; border-radius:4px;")
-        vl_arm.addWidget(self.lbl_joints)
-
-        # 知行夹爪控制与插入
-        grip_row = QHBoxLayout()
-        grip_row.addWidget(QLabel("知行夹爪："))
-        btn_gp_pick = QPushButton("夹紧")
-        btn_gp_pick.clicked.connect(self._on_gripper_pick)
-        btn_gp_rel = QPushButton("松开")
-        btn_gp_rel.clicked.connect(self._on_gripper_release)
+        r3 = QHBoxLayout()
+        r3.addWidget(QLabel("开合度(0闭~1000开):"))
+        self.sld_gp_pos = QSlider(Qt.Horizontal)
+        self.sld_gp_pos.setRange(0, 1000)
+        self.sld_gp_pos.setValue(500)
         self.spn_gp_pos = QSpinBox()
         self.spn_gp_pos.setRange(0, 1000)
         self.spn_gp_pos.setValue(500)
-        btn_gp_pos = QPushButton("设位置")
-        btn_gp_pos.setObjectName("btnSecondary")
+        self.sld_gp_pos.valueChanged.connect(self.spn_gp_pos.setValue)
+        self.spn_gp_pos.valueChanged.connect(self.sld_gp_pos.setValue)
+        r3.addWidget(self.sld_gp_pos, 1)
+        r3.addWidget(self.spn_gp_pos)
+        vl_arm.addLayout(r3)
+
+        r4 = QHBoxLayout()
+        r4.addWidget(QLabel("速度%:"))
+        self.spn_gp_speed = QSpinBox()
+        self.spn_gp_speed.setRange(1, 100)
+        self.spn_gp_speed.setValue(50)
+        r4.addWidget(self.spn_gp_speed)
+        r4.addWidget(QLabel("力度%:"))
+        self.spn_gp_force = QSpinBox()
+        self.spn_gp_force.setRange(1, 100)
+        self.spn_gp_force.setValue(40)
+        r4.addWidget(self.spn_gp_force)
+
+        btn_gp_pick = QPushButton("夹紧(0)")
+        btn_gp_pick.clicked.connect(self._on_gripper_pick)
+        btn_gp_rel = QPushButton("松开(1000)")
+        btn_gp_rel.clicked.connect(self._on_gripper_release)
+        btn_gp_pos = QPushButton("执行开合度")
+        btn_gp_pos.setObjectName("btnSuccess")
         btn_gp_pos.clicked.connect(self._on_gripper_set_pos)
-        grip_row.addWidget(btn_gp_pick)
-        grip_row.addWidget(btn_gp_rel)
-        grip_row.addWidget(QLabel("开合度:"))
-        grip_row.addWidget(self.spn_gp_pos)
-        grip_row.addWidget(btn_gp_pos)
-        vl_arm.addLayout(grip_row)
+        r4.addWidget(btn_gp_pick)
+        r4.addWidget(btn_gp_rel)
+        r4.addWidget(btn_gp_pos)
+        vl_arm.addLayout(r4)
         left_col.addWidget(grp_arm)
 
-        # 模式 1：连续轨迹采样录制
-        grp_cont = QGroupBox("录制模式 1：连续轨迹拖拽采样（含夹爪动作插入）")
-        vl_c = QVBoxLayout(grp_cont)
-        c_row1 = QHBoxLayout()
-        c_row1.addWidget(QLabel("采样频率(Hz):"))
+        # 录制模式切换卡（避免连续与路点两套控件同时堆砌）
+        grp_rec = QGroupBox("2. 路径录制（连续采样 / 关键路点切换）")
+        vl_rec = QVBoxLayout(grp_rec)
+        vl_rec.setSpacing(10)
+
+        mode_row = QHBoxLayout()
+        mode_row.addWidget(QLabel("录制方式："))
+        self.cmb_rec_mode = QComboBox()
+        self.cmb_rec_mode.addItem("模式 1：连续轨迹拖拽采样（推荐）")
+        self.cmb_rec_mode.addItem("模式 2：关键路点（Waypoint）逐点录制")
+        mode_row.addWidget(self.cmb_rec_mode, 1)
+        vl_rec.addLayout(mode_row)
+
+        self.rec_stack = QStackedWidget()
+        self.cmb_rec_mode.currentIndexChanged.connect(self.rec_stack.setCurrentIndex)
+
+        # 子页 0：连续采样
+        p_cont = QWidget()
+        vc = QVBoxLayout(p_cont)
+        vc.setContentsMargins(0, 4, 0, 0)
+        vc.setSpacing(10)
+        tip_c = QLabel("提示：点击「开始连续录制」后拖动机械臂，途中点击上方「夹紧/松开」会自动插入夹爪动作节点。")
+        tip_c.setWordWrap(True)
+        tip_c.setStyleSheet("color:#64748b; font-size:12px;")
+        vc.addWidget(tip_c)
+
+        c1 = QHBoxLayout()
+        c1.addWidget(QLabel("采样频率(Hz):"))
         self.spn_rec_hz = QSpinBox()
         self.spn_rec_hz.setRange(5, 50)
         self.spn_rec_hz.setValue(20)
-        self.btn_cont_start = QPushButton("开始连续录制")
+        c1.addWidget(self.spn_rec_hz)
+        c1.addStretch()
+        vc.addLayout(c1)
+
+        self.edt_cont_name = QLineEdit()
+        self.edt_cont_name.setPlaceholderText("输入轨迹名称（如：茶样R_投茶）")
+        vc.addWidget(self.edt_cont_name)
+
+        c2 = QHBoxLayout()
+        self.btn_cont_start = QPushButton("● 开始连续录制")
         self.btn_cont_start.setObjectName("btnSuccess")
         self.btn_cont_start.clicked.connect(self._on_cont_start)
-        self.btn_cont_stop = QPushButton("停止并保存")
+        self.btn_cont_stop = QPushButton("■ 停止并保存轨迹")
         self.btn_cont_stop.setObjectName("btnDanger")
         self.btn_cont_stop.setEnabled(False)
         self.btn_cont_stop.clicked.connect(self._on_cont_stop)
-        c_row1.addWidget(self.spn_rec_hz)
-        c_row1.addWidget(self.btn_cont_start)
-        c_row1.addWidget(self.btn_cont_stop)
-        vl_c.addLayout(c_row1)
+        c2.addWidget(self.btn_cont_start)
+        c2.addWidget(self.btn_cont_stop)
+        vc.addLayout(c2)
+        self.lbl_cont_stats = QLabel("未录制（录制中点击上方「夹紧/松开/执行开合度」会自动写入轨迹）")
+        self.lbl_cont_stats.setStyleSheet("color:#0369a1; font-size:12px; font-weight:600;")
+        vc.addWidget(self.lbl_cont_stats)
+        vc.addStretch()
+        self.rec_stack.addWidget(p_cont)
 
-        c_row2 = QHBoxLayout()
-        self.edt_cont_name = QLineEdit()
-        self.edt_cont_name.setPlaceholderText("输入轨迹名称（如：茶样A_投茶）")
-        c_row2.addWidget(QLabel("轨迹名称:"))
-        c_row2.addWidget(self.edt_cont_name)
-        vl_c.addLayout(c_row2)
-        left_col.addWidget(grp_cont)
+        # 子页 1：关键路点
+        p_wp = QWidget()
+        vw = QVBoxLayout(p_wp)
+        vw.setContentsMargins(0, 4, 0, 0)
+        vw.setSpacing(8)
 
-        # 模式 2：关键路点（Waypoint）逐点录制
-        grp_wp = QGroupBox("录制模式 2：关键路点（Waypoint）逐点录制")
-        vl_w = QVBoxLayout(grp_wp)
-        w_btns = QHBoxLayout()
-        btn_wp_add = QPushButton("+ 记录当前路点")
+        wb1 = QHBoxLayout()
+        btn_wp_add = QPushButton("+ 记录路点")
         btn_wp_add.clicked.connect(self._on_wp_add_joint)
-        btn_wp_pick = QPushButton("+ 夹爪夹紧")
+        btn_wp_gp_pos = QPushButton("+ 记录开合度")
+        btn_wp_gp_pos.setObjectName("btnSuccess")
+        btn_wp_gp_pos.clicked.connect(self._on_wp_add_gripper_pos)
+        btn_wp_pick = QPushButton("+ 夹紧(0)")
         btn_wp_pick.setObjectName("btnSecondary")
         btn_wp_pick.clicked.connect(lambda: self._on_wp_add_gripper(StepType.GRIPPER_PICK))
-        btn_wp_rel = QPushButton("+ 夹爪松开")
+        btn_wp_rel = QPushButton("+ 松开(1000)")
         btn_wp_rel.setObjectName("btnSecondary")
         btn_wp_rel.clicked.connect(lambda: self._on_wp_add_gripper(StepType.GRIPPER_RELEASE))
         self.spn_wp_wait = QDoubleSpinBox()
         self.spn_wp_wait.setRange(0.1, 60.0)
         self.spn_wp_wait.setValue(0.5)
-        btn_wp_wait = QPushButton("+ 等待(s)")
+        btn_wp_wait = QPushButton("+ 等待s")
         btn_wp_wait.setObjectName("btnSecondary")
         btn_wp_wait.clicked.connect(self._on_wp_add_wait)
-        for widget in (btn_wp_add, btn_wp_pick, btn_wp_rel, self.spn_wp_wait, btn_wp_wait):
-            w_btns.addWidget(widget)
-        vl_w.addLayout(w_btns)
+        for item in (btn_wp_add, btn_wp_gp_pos, btn_wp_pick, btn_wp_rel, self.spn_wp_wait, btn_wp_wait):
+            wb1.addWidget(item)
+        vw.addLayout(wb1)
 
         self.lst_wp_steps = QListWidget()
-        self.lst_wp_steps.setMaximumHeight(130)
-        vl_w.addWidget(self.lst_wp_steps)
+        vw.addWidget(self.lst_wp_steps, 1)
 
-        w_save = QHBoxLayout()
+        wb2 = QHBoxLayout()
         self.edt_wp_name = QLineEdit()
         self.edt_wp_name.setPlaceholderText("输入路点轨迹名称")
-        btn_wp_del = QPushButton("删选中步")
+        btn_wp_del = QPushButton("删步")
         btn_wp_del.setObjectName("btnSecondary")
         btn_wp_del.clicked.connect(self._on_wp_delete_step)
         btn_wp_clr = QPushButton("清空")
         btn_wp_clr.setObjectName("btnSecondary")
         btn_wp_clr.clicked.connect(self._on_wp_clear)
-        btn_wp_save = QPushButton("保存路点轨迹")
+        btn_wp_save = QPushButton("保存轨迹")
         btn_wp_save.setObjectName("btnSuccess")
         btn_wp_save.clicked.connect(self._on_wp_save)
-        w_save.addWidget(self.edt_wp_name, 1)
-        w_save.addWidget(btn_wp_del)
-        w_save.addWidget(btn_wp_clr)
-        w_save.addWidget(btn_wp_save)
-        vl_w.addLayout(w_save)
-        left_col.addWidget(grp_wp)
+        wb2.addWidget(self.edt_wp_name, 1)
+        wb2.addWidget(btn_wp_del)
+        wb2.addWidget(btn_wp_clr)
+        wb2.addWidget(btn_wp_save)
+        vw.addLayout(wb2)
+        self.rec_stack.addWidget(p_wp)
 
-        # --- 右半部分：轨迹列表 + 操作与路径绑定表 ---
-        right_col = QVBoxLayout()
+        vl_rec.addWidget(self.rec_stack, 1)
+        left_col.addWidget(grp_rec, 1)
 
-        grp_list = QGroupBox("已保存命名轨迹列表")
-        vl_l = QVBoxLayout(grp_list)
-        self.tbl_trajs = QTableWidget(0, 4)
-        self.tbl_trajs.setHorizontalHeaderLabels(["轨迹名称", "机械臂", "模式", "步数"])
-        self.tbl_trajs.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.tbl_trajs.setSelectionBehavior(QTableWidget.SelectRows)
-        self.tbl_trajs.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.tbl_trajs.setMaximumHeight(180)
-        vl_l.addWidget(self.tbl_trajs)
+        # --- 右列：干净的双子页签（操作绑定 / 轨迹管理） ---
+        right_tabs = QTabWidget()
 
-        l_btns = QHBoxLayout()
-        btn_test_traj = QPushButton("试运行选中轨迹")
-        btn_test_traj.setObjectName("btnSuccess")
-        btn_test_traj.clicked.connect(self._on_test_selected_traj)
-        btn_rename_traj = QPushButton("重命名")
-        btn_rename_traj.setObjectName("btnSecondary")
-        btn_rename_traj.clicked.connect(self._on_rename_selected_traj)
-        btn_del_traj = QPushButton("删除轨迹")
-        btn_del_traj.setObjectName("btnDanger")
-        btn_del_traj.clicked.connect(self._on_delete_selected_traj)
-        btn_demo_traj = QPushButton("一键生成模拟演示路径")
-        btn_demo_traj.setObjectName("btnWarning")
-        btn_demo_traj.clicked.connect(self._on_create_demo_trajs)
-        for b in (btn_test_traj, btn_rename_traj, btn_del_traj, btn_demo_traj):
-            l_btns.addWidget(b)
-        vl_l.addLayout(l_btns)
-        right_col.addWidget(grp_list)
+        # 子页 A：业务操作与路径绑定
+        tab_bind = QWidget()
+        vb = QVBoxLayout(tab_bind)
+        vb.setContentsMargins(6, 8, 6, 6)
+        vb.setSpacing(10)
 
-        grp_bind = QGroupBox("业务操作与路径绑定 / 解绑")
-        vl_b = QVBoxLayout(grp_bind)
         b_top = QHBoxLayout()
-        b_top.addWidget(QLabel("配置对象（茶样范围）："))
+        b_top.addWidget(QLabel("配置范围："))
         self.cmb_bind_scope = QComboBox()
+        self.cmb_bind_scope.setMinimumWidth(200)
         self.cmb_bind_scope.currentIndexChanged.connect(self._refresh_binding_table)
         b_top.addWidget(self.cmb_bind_scope)
         b_top.addStretch()
-        vl_b.addLayout(b_top)
+        vb.addLayout(b_top)
 
         self.tbl_bindings = QTableWidget(0, 4)
-        self.tbl_bindings.setHorizontalHeaderLabels(["业务操作槽位", "当前绑定路径", "选择路径", "操作"])
+        self.tbl_bindings.setHorizontalHeaderLabels(["业务操作槽位", "当前绑定", "选择轨迹", "操作"])
         self.tbl_bindings.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.tbl_bindings.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tbl_bindings.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.tbl_bindings.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
         self.tbl_bindings.verticalHeader().setVisible(False)
-        vl_b.addWidget(self.tbl_bindings, 1)
-        right_col.addWidget(grp_bind, 1)
+        self.tbl_bindings.setAlternatingRowColors(True)
+        vb.addWidget(self.tbl_bindings, 1)
+        right_tabs.addTab(tab_bind, "操作与路径绑定")
+
+        # 子页 B：已保存轨迹列表管理
+        tab_list = QWidget()
+        vl = QVBoxLayout(tab_list)
+        vl.setContentsMargins(6, 8, 6, 6)
+        vl.setSpacing(10)
+
+        self.tbl_trajs = QTableWidget(0, 4)
+        self.tbl_trajs.setHorizontalHeaderLabels(["轨迹名称", "所属机械臂", "录制模式", "步数"])
+        self.tbl_trajs.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.tbl_trajs.setSelectionBehavior(QTableWidget.SelectRows)
+        self.tbl_trajs.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tbl_trajs.verticalHeader().setVisible(False)
+        self.tbl_trajs.setAlternatingRowColors(True)
+        vl.addWidget(self.tbl_trajs, 1)
+
+        l_btns = QHBoxLayout()
+        btn_test_traj = QPushButton("▶ 试运行选中轨迹")
+        btn_test_traj.setObjectName("btnSuccess")
+        btn_test_traj.clicked.connect(self._on_test_selected_traj)
+        btn_rename_traj = QPushButton("重命名")
+        btn_rename_traj.setObjectName("btnSecondary")
+        btn_rename_traj.clicked.connect(self._on_rename_selected_traj)
+        btn_del_traj = QPushButton("删除")
+        btn_del_traj.setObjectName("btnDanger")
+        btn_del_traj.clicked.connect(self._on_delete_selected_traj)
+        btn_demo_traj = QPushButton("生成演示路径")
+        btn_demo_traj.setObjectName("btnWarning")
+        btn_demo_traj.clicked.connect(self._on_create_demo_trajs)
+        l_btns.addWidget(btn_test_traj)
+        l_btns.addWidget(btn_rename_traj)
+        l_btns.addWidget(btn_del_traj)
+        l_btns.addStretch()
+        l_btns.addWidget(btn_demo_traj)
+        vl.addLayout(l_btns)
+        right_tabs.addTab(tab_list, "已保存轨迹库")
 
         root.addLayout(left_col, 5)
-        root.addLayout(right_col, 6)
+        root.addWidget(right_tabs, 6)
         return w
 
     # ------------------------------------------------------------------
@@ -468,18 +667,23 @@ class ControlWindow(QMainWindow):
     def _build_settings_tab(self) -> QWidget:
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
         container = QWidget()
         root = QVBoxLayout(container)
+        root.setContentsMargins(4, 4, 8, 8)
+        root.setSpacing(12)
 
-        # 1. 检测规则配置
+        # 1. 检测规则
         grp_rules = QGroupBox("精制珠茶检测规则（GB/T 23776-2018 & GB/T 14487-2017）")
         vl_r = QVBoxLayout(grp_rules)
+        vl_r.setSpacing(10)
         chk_row = QHBoxLayout()
         self.rule_checks: Dict[str, QCheckBox] = {}
         for item in ["形状", "色泽", "整碎", "净度", "汤色", "香气", "滋味", "叶底"]:
             cb = QCheckBox(item)
             self.rule_checks[item] = cb
             chk_row.addWidget(cb)
+        chk_row.addStretch()
         vl_r.addLayout(chk_row)
 
         th_row = QHBoxLayout()
@@ -493,33 +697,38 @@ class ControlWindow(QMainWindow):
         self.spn_steep_tol.setRange(1, 120)
         th_row.addWidget(QLabel("碎片差值告警(%):"))
         th_row.addWidget(self.spn_frag_th)
+        th_row.addSpacing(12)
         th_row.addWidget(QLabel("汤色 ΔE*ab 告警:"))
         th_row.addWidget(self.spn_de_th)
+        th_row.addSpacing(12)
         th_row.addWidget(QLabel("静泡容差(±秒):"))
         th_row.addWidget(self.spn_steep_tol)
         th_row.addStretch()
         vl_r.addLayout(th_row)
 
         self.txt_rule_note = QTextEdit()
-        self.txt_rule_note.setMaximumHeight(68)
+        self.txt_rule_note.setMaximumHeight(64)
         vl_r.addWidget(self.txt_rule_note)
         root.addWidget(grp_rules)
 
-        # 2. 计时与 DeepSeek AI 配置
+        # 2. 计时 + DeepSeek AI
         row_mid = QHBoxLayout()
+        row_mid.setSpacing(12)
 
         grp_timer = QGroupBox("等待计时参数")
         fl_t = QFormLayout(grp_timer)
+        fl_t.setSpacing(10)
         self.spn_water_s = QSpinBox()
         self.spn_water_s.setRange(1, 600)
         self.spn_steep_s = QSpinBox()
         self.spn_steep_s.setRange(1, 1200)
-        fl_t.addRow("取水等待时长 (秒，默认120):", self.spn_water_s)
-        fl_t.addRow("静泡等待时长 (秒，默认180):", self.spn_steep_s)
+        fl_t.addRow("取水等待 (秒):", self.spn_water_s)
+        fl_t.addRow("静泡等待 (秒):", self.spn_steep_s)
         row_mid.addWidget(grp_timer, 1)
 
         grp_ai = QGroupBox("DeepSeek AI 审评 API 配置")
         fl_a = QFormLayout(grp_ai)
+        fl_a.setSpacing(10)
         self.edt_ai_url = QLineEdit()
         self.edt_ai_key = QLineEdit()
         self.edt_ai_key.setEchoMode(QLineEdit.Password)
@@ -531,25 +740,28 @@ class ControlWindow(QMainWindow):
         row_mid.addWidget(grp_ai, 2)
         root.addLayout(row_mid)
 
-        # 3. 双臂与 3 路 D405 相机配置
+        # 3. 双臂 + 3路 D405
         row_hw = QHBoxLayout()
+        row_hw.setSpacing(12)
 
-        grp_arms = QGroupBox("双臂 TCP 直连配置（睿尔曼 Python SDK）")
+        grp_arms = QGroupBox("双臂 TCP 直连配置（睿尔曼 SDK）")
         fl_arm = QFormLayout(grp_arms)
+        fl_arm.setSpacing(10)
         self.edt_arm1_ip = QLineEdit()
         self.edt_arm2_ip = QLineEdit()
         self.spn_arm_speed = QSpinBox()
         self.spn_arm_speed.setRange(5, 80)
         self.chk_arm_mock = QCheckBox("开启机械臂模拟模式（无实机调试）")
-        fl_arm.addRow("1号臂 (RM65-6轴) IP:", self.edt_arm1_ip)
-        fl_arm.addRow("2号臂 (RM75-7轴) IP:", self.edt_arm2_ip)
-        fl_arm.addRow("默认关节速度(%):", self.spn_arm_speed)
+        fl_arm.addRow("1号臂 (RM65) IP:", self.edt_arm1_ip)
+        fl_arm.addRow("2号臂 (RM75) IP:", self.edt_arm2_ip)
+        fl_arm.addRow("默认速度(%):", self.spn_arm_speed)
         fl_arm.addRow(self.chk_arm_mock)
         row_hw.addWidget(grp_arms, 1)
 
-        grp_cam = QGroupBox("3 路 RealSense D405 摄像头配置（pyrealsense2）")
+        grp_cam = QGroupBox("3 路 RealSense D405 摄像头配置")
         fl_cam = QFormLayout(grp_cam)
-        btn_scan_d405 = QPushButton("扫描已接入的 D405 设备序列号")
+        fl_cam.setSpacing(8)
+        btn_scan_d405 = QPushButton("🔍 扫描已接入的 D405 序列号")
         btn_scan_d405.clicked.connect(self._on_scan_d405)
         fl_cam.addRow(btn_scan_d405)
         self.cmb_raw_sn = QComboBox()
@@ -558,17 +770,17 @@ class ControlWindow(QMainWindow):
         self.cmb_wrist_sn.setEditable(True)
         self.cmb_brew_sn = QComboBox()
         self.cmb_brew_sn.setEditable(True)
-        self.chk_lock_exp = QCheckBox("锁定手动曝光 (μs)")
+        self.chk_lock_exp = QCheckBox("锁定曝光(μs)")
         self.spn_exp_val = QSpinBox()
         self.spn_exp_val.setRange(100, 100000)
         self.spn_exp_val.setSingleStep(500)
-        self.chk_lock_wb = QCheckBox("锁定手动白平衡 (K)")
+        self.chk_lock_wb = QCheckBox("锁定白平衡(K)")
         self.spn_wb_val = QSpinBox()
         self.spn_wb_val.setRange(2800, 6500)
         self.spn_wb_val.setSingleStep(100)
         self.chk_cam_mock = QCheckBox("开启摄像头模拟模式（无实机调试）")
         fl_cam.addRow("原料摄像头 SN:", self.cmb_raw_sn)
-        fl_cam.addRow("腕部识码相机 SN:", self.cmb_wrist_sn)
+        fl_cam.addRow("腕部识码 SN:", self.cmb_wrist_sn)
         fl_cam.addRow("成品摄像头 SN:", self.cmb_brew_sn)
         exp_h = QHBoxLayout()
         exp_h.addWidget(self.chk_lock_exp)
@@ -582,9 +794,8 @@ class ControlWindow(QMainWindow):
         row_hw.addWidget(grp_cam, 1)
         root.addLayout(row_hw)
 
-        btn_save_cfg = QPushButton("保存并立即应用所有配置")
-        btn_save_cfg.setObjectName("btnSuccess")
-        btn_save_cfg.setMinimumHeight(38)
+        btn_save_cfg = QPushButton("💾  保存并立即应用所有配置")
+        btn_save_cfg.setObjectName("btnPrimaryLg")
         btn_save_cfg.clicked.connect(self._on_save_settings)
         root.addWidget(btn_save_cfg)
         root.addStretch()
@@ -593,41 +804,54 @@ class ControlWindow(QMainWindow):
         return scroll
 
     # ------------------------------------------------------------------
-    # 右侧：3 路 D405 实时预览面板
+    # 右侧：3 路 D405 深色实时监控卡片
     # ------------------------------------------------------------------
     def _build_camera_preview_panel(self) -> QWidget:
         panel = QWidget()
         vl = QVBoxLayout(panel)
-        vl.setContentsMargins(4, 0, 0, 0)
-        vl.setSpacing(6)
+        vl.setContentsMargins(2, 0, 0, 0)
+        vl.setSpacing(10)
 
         self.preview_labels: Dict[CameraRole, QLabel] = {}
         for role in (CameraRole.RAW, CameraRole.WRIST, CameraRole.BREW):
-            grp = QGroupBox(role.display_name)
-            g_l = QVBoxLayout(grp)
-            lbl = QLabel("等待画面...")
-            lbl.setAlignment(Qt.AlignCenter)
-            lbl.setMinimumSize(300, 185)
-            lbl.setStyleSheet("background:#111827; color:#9ca3af; border-radius:4px;")
-            g_l.addWidget(lbl, 1)
-            self.preview_labels[role] = lbl
+            card = QFrame()
+            card.setObjectName("camCard")
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(10, 8, 10, 10)
+            cl.setSpacing(6)
+
+            hdr = QHBoxLayout()
+            t_lbl = QLabel(f"● {role.display_name}")
+            t_lbl.setObjectName("camTitle")
+            hdr.addWidget(t_lbl)
+            hdr.addStretch()
 
             if role == CameraRole.WRIST:
-                wrist_bar = QHBoxLayout()
-                self.lbl_wrist_code = QLabel("实时识码：未检出")
-                self.lbl_wrist_code.setStyleSheet("color:#047857; font-weight:bold;")
-                btn_snap = QPushButton("手动拍照留存")
-                btn_snap.setObjectName("btnSecondary")
+                self.lbl_wrist_code = QLabel("未识码")
+                self.lbl_wrist_code.setStyleSheet(
+                    "background:#064e3b; color:#6ee7b7; border-radius:4px; padding:2px 8px; font-size:11px; font-weight:700;"
+                )
+                btn_snap = QPushButton("拍照")
+                btn_snap.setObjectName("btnGhost")
+                btn_snap.setStyleSheet("padding:2px 8px; font-size:11px;")
                 btn_snap.clicked.connect(self._on_manual_wrist_snapshot)
-                wrist_bar.addWidget(self.lbl_wrist_code, 1)
-                wrist_bar.addWidget(btn_snap)
-                g_l.addLayout(wrist_bar)
+                hdr.addWidget(self.lbl_wrist_code)
+                hdr.addWidget(btn_snap)
 
-            vl.addWidget(grp, 1)
+            img_lbl = QLabel("等待 D405 视频流...")
+            img_lbl.setAlignment(Qt.AlignCenter)
+            img_lbl.setMinimumSize(300, 195)
+            img_lbl.setStyleSheet("background:#020617; color:#64748b; border-radius:6px;")
+
+            cl.addLayout(hdr)
+            cl.addWidget(img_lbl, 1)
+            self.preview_labels[role] = img_lbl
+            vl.addWidget(card, 1)
+
         return panel
 
     # ==================================================================
-    # 信号连接与刷新逻辑
+    # 信号绑定与状态同步
     # ==================================================================
     def _connect_signals(self) -> None:
         self.controller.stage_changed.connect(self._on_stage_changed)
@@ -635,7 +859,7 @@ class ControlWindow(QMainWindow):
         self.controller.log_message.connect(self._append_log)
         self.controller.error_occurred.connect(self._on_error)
         self.controller.records_updated.connect(self._refresh_sample_combos)
-        self.controller.barcode_detected.connect(lambda code: self.lbl_wrist_code.setText(f"实时识码：{code}"))
+        self.controller.barcode_detected.connect(lambda code: self.lbl_wrist_code.setText(f"码: {code}"))
 
     def _append_log(self, text: str) -> None:
         self.txt_log.appendPlainText(text)
@@ -643,51 +867,98 @@ class ControlWindow(QMainWindow):
     def _on_error(self, msg: str) -> None:
         QMessageBox.warning(self, "操作提示", msg)
 
-    def _on_stage_changed(self, stage_val: str, stage_name: str) -> None:
-        stage = WorkflowStage(stage_val)
-        self.lbl_wf_stage.setText(f"当前阶段：{stage_name}")
-        self.lbl_round.setText(f"当前：第 {self.controller.round_no} 轮")
-        if stage not in (WorkflowStage.WAIT_WATER, WorkflowStage.WAIT_STEEP):
-            self.lbl_wf_countdown.setText("倒计时：--:--")
-        self._update_workflow_buttons(stage)
+    def _on_stage_changed(self, stage_val: str, _stage_name: str) -> None:
+        self._sync_stage_view(WorkflowStage(stage_val))
 
-    def _update_workflow_buttons(self, stage: WorkflowStage) -> None:
-        self.btn_raw_yes.setEnabled(stage in (WorkflowStage.IDLE, WorkflowStage.ASK_RAW_CAPTURE))
-        self.btn_raw_no.setEnabled(stage == WorkflowStage.ASK_RAW_CAPTURE)
-        self.btn_raw_confirm.setEnabled(stage == WorkflowStage.CONFIRM_RAW_IMAGE)
-        self.btn_raw_retake.setEnabled(stage == WorkflowStage.CONFIRM_RAW_IMAGE)
-        self.btn_feed_yes.setEnabled(stage == WorkflowStage.ASK_FEED_TEA)
-        self.btn_feed_wait.setEnabled(stage == WorkflowStage.ASK_FEED_TEA)
-        self.btn_skip_wait.setEnabled(stage in (WorkflowStage.WAIT_WATER, WorkflowStage.WAIT_STEEP))
-        self.btn_brew_yes.setEnabled(stage == WorkflowStage.ASK_BREW_CAPTURE)
-        self.btn_brew_retake.setEnabled(stage == WorkflowStage.CONFIRM_BREW_IMAGE)
-        self.btn_brew_ai.setEnabled(stage == WorkflowStage.CONFIRM_BREW_IMAGE)
+    def _sync_stage_view(self, stage: WorkflowStage) -> None:
+        self.lbl_wf_stage.setText(stage.display_name)
+        self.lbl_round.setText(f"第 {self.controller.round_no} 轮")
+
+        hints = {
+            WorkflowStage.IDLE: "请选择茶样后点击「开始检测」，系统将按 UML 流程逐步引导。",
+            WorkflowStage.ASK_RAW_CAPTURE: "请将原茶薄摊在 01 台评茶盘内，确认画面无遮挡后点击「拍摄原茶」。",
+            WorkflowStage.CONFIRM_RAW_IMAGE: "请在大屏或预览中核对刚拍摄的原茶图像及颗粒分割效果。",
+            WorkflowStage.ASK_FEED_TEA: "确认交界区与双臂运动范围内无障碍后，点击启动双臂自动制样。",
+            WorkflowStage.ARM1_RUNNING: "1 号臂 (RM65) 正在执行：识码 → 投茶 → 放至交界处 → 回初始位。",
+            WorkflowStage.ARM2_WATER_RUNNING: "2 号臂 (RM75) 正在执行：移杯至热水器 → 点击热水器取水。",
+            WorkflowStage.WAIT_WATER: "等待定量热水器取水完成，演示调试时可点击「跳过当前等待」。",
+            WorkflowStage.ARM2_STEEP_RUNNING: "2 号臂 (RM75) 正在将茶杯移至静泡区。",
+            WorkflowStage.WAIT_STEEP: "茶样静泡计时中，演示调试时可点击「跳过当前等待」。",
+            WorkflowStage.ARM2_OBSERVE_RUNNING: "2 号臂 (RM75) 正在将茶杯移至 04 台观察区镜头下方。",
+            WorkflowStage.ASK_BREW_CAPTURE: "请确认茶杯已放稳且液面平稳，点击拍摄泡好的茶并推送至大屏。",
+            WorkflowStage.CONFIRM_BREW_IMAGE: "请核对大屏茶汤图像，无误后点击调用 AI (DeepSeek) 输出审评报告。",
+            WorkflowStage.AI_ANALYZING: "正在综合干茶特征、茶汤色差与过程计时调用 DeepSeek 审评...",
+            WorkflowStage.COMPLETED: "当前茶样审评与归档已完成！大屏已更新三样对照汇总表。",
+        }
+        self.lbl_wf_hint.setText(hints.get(stage, ""))
+
+        is_waiting = stage in (WorkflowStage.WAIT_WATER, WorkflowStage.WAIT_STEEP)
+        self.lbl_wf_countdown.setVisible(is_waiting)
+        self.btn_skip_wait.setVisible(is_waiting)
+
+        if stage == WorkflowStage.IDLE:
+            self.stage_stack.setCurrentIndex(0)
+        elif stage == WorkflowStage.ASK_RAW_CAPTURE:
+            self.stage_stack.setCurrentIndex(1)
+        elif stage == WorkflowStage.CONFIRM_RAW_IMAGE:
+            self.stage_stack.setCurrentIndex(2)
+        elif stage == WorkflowStage.ASK_FEED_TEA:
+            self.stage_stack.setCurrentIndex(3)
+        elif stage in (
+            WorkflowStage.ARM1_RUNNING,
+            WorkflowStage.ARM2_WATER_RUNNING,
+            WorkflowStage.WAIT_WATER,
+            WorkflowStage.ARM2_STEEP_RUNNING,
+            WorkflowStage.WAIT_STEEP,
+            WorkflowStage.ARM2_OBSERVE_RUNNING,
+            WorkflowStage.AI_ANALYZING,
+        ):
+            self.lbl_running_tip.setText(stage.display_name)
+            self.stage_stack.setCurrentIndex(4)
+        elif stage == WorkflowStage.ASK_BREW_CAPTURE:
+            self.stage_stack.setCurrentIndex(5)
+        elif stage == WorkflowStage.CONFIRM_BREW_IMAGE:
+            self.stage_stack.setCurrentIndex(6)
+        elif stage == WorkflowStage.COMPLETED:
+            self.stage_stack.setCurrentIndex(7)
 
     def _on_countdown_updated(self, label: str, remain: int, _total: int) -> None:
         m, s = divmod(max(0, remain), 60)
-        self.lbl_wf_countdown.setText(f"{label}：{m:02d}:{s:02d}")
+        self.lbl_wf_countdown.setText(f"{label} {m:02d}:{s:02d}")
+
+    def _set_pill_style(self, lbl: QLabel, ok: bool) -> None:
+        target = "statusPillOk" if ok else "statusPillOff"
+        if lbl.objectName() != target:
+            lbl.setObjectName(target)
+            lbl.style().unpolish(lbl)
+            lbl.style().polish(lbl)
 
     def _on_ui_tick(self) -> None:
-        # 1. 更新顶部硬件状态
         a1 = self.arm_mgr.get_arm(ArmId.ARM1_RM65)
         a2 = self.arm_mgr.get_arm(ArmId.ARM2_RM75)
-        mode_tag = "[模拟]" if self.config_mgr.config.arm.mock_mode else "[实机]"
-        self.lbl_arm1_status.setText(f"1号臂 RM65{mode_tag}: {'已连接' if a1.is_connected else '未连接'}")
-        self.lbl_arm2_status.setText(f"2号臂 RM75{mode_tag}: {'已连接' if a2.is_connected else '未连接'}")
-        cam_ok = sum(1 for r in CameraRole if self.cam_mgr.get_status(r)[0])
-        self.lbl_cam_status.setText(f"D405相机: {cam_ok}/3 在线")
+        tag = "模拟" if self.config_mgr.config.arm.mock_mode else "实机"
+        self.lbl_arm1_status.setText(f"● RM65({tag}): {'在线' if a1.is_connected else '离线'}")
+        self.lbl_arm2_status.setText(f"● RM75({tag}): {'在线' if a2.is_connected else '离线'}")
+        self._set_pill_style(self.lbl_arm1_status, a1.is_connected)
+        self._set_pill_style(self.lbl_arm2_status, a2.is_connected)
 
-        # 2. 更新示教页当前关节角
+        cam_ok = sum(1 for r in CameraRole if self.cam_mgr.get_status(r)[0])
+        self.lbl_cam_status.setText(f"● D405: {cam_ok}/3 在线")
+
         arm_id = ArmId(self.cmb_teach_arm.currentData())
         drv = self.arm_mgr.get_arm(arm_id)
         ok, joints = drv.get_joint_degrees()
         if ok:
-            self.lbl_joints.setText(f"{arm_id.display_name} 关节角: " + ", ".join(f"{j:.2f}°" for j in joints))
+            self.lbl_joints.setText("关节角: " + "  ".join(f"J{i+1}:{j:6.2f}°" for i, j in enumerate(joints)))
         else:
-            self.lbl_joints.setText(f"{arm_id.display_name} 关节角: 未连接")
+            self.lbl_joints.setText("关节角: 机械臂未连接")
         self.btn_drag_toggle.setText("关闭拖动示教" if drv.is_drag_teaching else "开启拖动示教")
+        if self.traj_mgr.is_continuous_recording:
+            tot, gcnt = self.traj_mgr.get_recording_stats()
+            self.lbl_cont_stats.setText(f"● 正在连续录制：已记录 {tot} 步（含 {gcnt} 个夹爪开合动作）")
+        else:
+            self.lbl_cont_stats.setText("未录制（录制中点击上方「夹紧/松开/执行开合度」会自动写入轨迹）")
 
-        # 3. 更新三路 D405 实时画面（腕部自动叠加 QR/条码检测）
         for role, lbl in self.preview_labels.items():
             frame = self.cam_mgr.get_frame(role)
             if frame is None:
@@ -696,13 +967,13 @@ class ControlWindow(QMainWindow):
                 dets, frame = self.scanner.scan(frame, draw=True)
                 if dets and dets[0].data != self._last_wrist_code:
                     self._last_wrist_code = dets[0].data
-                    self.lbl_wrist_code.setText(f"实时识码：{self._last_wrist_code}")
-            pix = bgr_to_qpixmap(frame, lbl.width() - 6, lbl.height() - 6)
+                    self.lbl_wrist_code.setText(f"码: {self._last_wrist_code}")
+            pix = bgr_to_qpixmap(frame, lbl.width() - 4, lbl.height() - 4)
             if not pix.isNull():
                 lbl.setPixmap(pix)
 
     # ==================================================================
-    # 顶部与流程按钮事件
+    # 按钮事件处理
     # ==================================================================
     def _on_connect_arms(self) -> None:
         res = self.arm_mgr.connect_all()
@@ -746,6 +1017,17 @@ class ControlWindow(QMainWindow):
         if sid:
             self.controller.select_sample(sid)
 
+    def _on_next_sample(self) -> None:
+        keys = list(self.controller.records.keys())
+        if not keys:
+            return
+        cur = self.controller.current_sample_id
+        nxt = keys[(keys.index(cur) + 1) % len(keys)] if cur in keys else keys[0]
+        idx = self.cmb_sample.findData(nxt)
+        if idx >= 0:
+            self.cmb_sample.setCurrentIndex(idx)
+        self.controller.select_sample(nxt)
+
     def _on_add_sample(self) -> None:
         sid, ok = QInputDialog.getText(self, "新增茶样", "请输入茶样编号（如 C、No.4）：")
         if not ok or not sid.strip():
@@ -758,8 +1040,7 @@ class ControlWindow(QMainWindow):
             QMessageBox.warning(self, "提示", msg)
 
     def _on_new_round(self) -> None:
-        reply = QMessageBox.question(self, "开启新一轮复做", "确认归档当前轮次记录并开启新一轮复做？")
-        if reply == QMessageBox.Yes:
+        if QMessageBox.question(self, "开启新一轮复做", "确认归档当前轮次记录并开启新一轮复做？") == QMessageBox.Yes:
             self.controller.start_new_round()
 
     def _on_manual_wrist_snapshot(self) -> None:
@@ -770,9 +1051,7 @@ class ControlWindow(QMainWindow):
         if not ok:
             QMessageBox.warning(self, "拍照失败", msg)
 
-    # ==================================================================
-    # Tab 2: 路径示教与绑定事件
-    # ==================================================================
+    # ---- Tab 2 ----
     def _current_teach_arm_id(self) -> ArmId:
         return ArmId(self.cmb_teach_arm.currentData())
 
@@ -785,7 +1064,11 @@ class ControlWindow(QMainWindow):
             QMessageBox.warning(self, "拖动示教", msg)
 
     def _on_set_home_pos(self) -> None:
-        ok, msg = self.traj_mgr.record_home_position(self._current_teach_arm_id())
+        ok, msg = self.traj_mgr.record_home_position(
+            self._current_teach_arm_id(),
+            gripper_speed=self.spn_gp_speed.value(),
+            gripper_force=self.spn_gp_force.value(),
+        )
         self._append_log(msg)
         if ok:
             self._refresh_trajectory_list()
@@ -794,40 +1077,45 @@ class ControlWindow(QMainWindow):
             QMessageBox.warning(self, "设置初始位", msg)
 
     def _on_clear_home_pos(self) -> None:
-        ok, msg = self.traj_mgr.clear_home_position(self._current_teach_arm_id())
+        _, msg = self.traj_mgr.clear_home_position(self._current_teach_arm_id())
         self._append_log(msg)
         self._refresh_binding_table()
 
     def _on_gripper_pick(self) -> None:
         arm_id = self._current_teach_arm_id()
-        cfg = self.config_mgr.config.arm
-        ok, msg = self.arm_mgr.get_arm(arm_id).gripper_pick(cfg.gripper_speed, cfg.gripper_force, block=False)
+        spd = self.spn_gp_speed.value()
+        frc = self.spn_gp_force.value()
+        self.spn_gp_pos.setValue(0)
+        ok, msg = self.arm_mgr.get_arm(arm_id).gripper_pick(spd, frc, block=False)
         self._append_log(msg)
         if ok and self.traj_mgr.is_continuous_recording:
             _, imsg = self.traj_mgr.insert_recording_step(
-                TrajectoryStep(StepType.GRIPPER_PICK.value, speed=cfg.gripper_speed, force=cfg.gripper_force, note="夹紧")
+                TrajectoryStep(StepType.GRIPPER_POS.value, position=0, speed=spd, force=frc, note="夹紧(0)")
             )
             self._append_log(imsg)
 
     def _on_gripper_release(self) -> None:
         arm_id = self._current_teach_arm_id()
-        cfg = self.config_mgr.config.arm
-        ok, msg = self.arm_mgr.get_arm(arm_id).gripper_release(cfg.gripper_speed, block=False)
+        spd = self.spn_gp_speed.value()
+        self.spn_gp_pos.setValue(1000)
+        ok, msg = self.arm_mgr.get_arm(arm_id).gripper_release(spd, block=False)
         self._append_log(msg)
         if ok and self.traj_mgr.is_continuous_recording:
             _, imsg = self.traj_mgr.insert_recording_step(
-                TrajectoryStep(StepType.GRIPPER_RELEASE.value, speed=cfg.gripper_speed, note="松开")
+                TrajectoryStep(StepType.GRIPPER_POS.value, position=1000, speed=spd, force=50, note="松开(1000)")
             )
             self._append_log(imsg)
 
     def _on_gripper_set_pos(self) -> None:
         arm_id = self._current_teach_arm_id()
         pos = self.spn_gp_pos.value()
-        ok, msg = self.arm_mgr.get_arm(arm_id).gripper_set_position(pos, block=False)
+        spd = self.spn_gp_speed.value()
+        frc = self.spn_gp_force.value()
+        ok, msg = self.arm_mgr.get_arm(arm_id).gripper_set_position(pos, speed=spd, force=frc, block=False)
         self._append_log(msg)
         if ok and self.traj_mgr.is_continuous_recording:
             _, imsg = self.traj_mgr.insert_recording_step(
-                TrajectoryStep(StepType.GRIPPER_POS.value, position=pos, note=f"夹爪位置{pos}")
+                TrajectoryStep(StepType.GRIPPER_POS.value, position=pos, speed=spd, force=frc, note=f"开合度{pos}")
             )
             self._append_log(imsg)
 
@@ -875,11 +1163,27 @@ class ControlWindow(QMainWindow):
         self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 关节路点: {[round(j, 1) for j in joints]}")
 
     def _on_wp_add_gripper(self, st: StepType) -> None:
-        cfg = self.config_mgr.config.arm
-        step = TrajectoryStep(step_type=st.value, speed=cfg.gripper_speed, force=cfg.gripper_force)
+        spd = self.spn_gp_speed.value()
+        frc = self.spn_gp_force.value()
+        pos = 0 if st == StepType.GRIPPER_PICK else 1000
+        step = TrajectoryStep(step_type=StepType.GRIPPER_POS.value, position=pos, speed=spd, force=frc)
         self._wp_steps.append(step)
-        label = "知行夹爪-夹紧" if st == StepType.GRIPPER_PICK else "知行夹爪-松开"
+        label = f"夹爪夹紧(0, 速{spd}%, 力{frc}%)" if st == StepType.GRIPPER_PICK else f"夹爪松开(1000, 速{spd}%)"
         self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] {label}")
+
+    def _on_wp_add_gripper_pos(self) -> None:
+        pos = self.spn_gp_pos.value()
+        spd = self.spn_gp_speed.value()
+        frc = self.spn_gp_force.value()
+        step = TrajectoryStep(
+            step_type=StepType.GRIPPER_POS.value,
+            position=pos,
+            speed=spd,
+            force=frc,
+            note=f"开合度{pos}",
+        )
+        self._wp_steps.append(step)
+        self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 夹爪开合度: {pos} (速度{spd}%, 力度{frc}%)")
 
     def _on_wp_add_wait(self) -> None:
         sec = round(self.spn_wp_wait.value(), 2)
@@ -926,6 +1230,7 @@ class ControlWindow(QMainWindow):
         trajs = self.traj_mgr.list_trajectories()
         self.tbl_trajs.setRowCount(len(trajs))
         for r, t in enumerate(trajs):
+            self.tbl_trajs.setRowHeight(r, 36)
             arm_lbl = ArmId(t.arm_id).display_name
             mode_lbl = "连续采样" if t.mode == TrajectoryMode.CONTINUOUS.value else "关键路点"
             for c, val in enumerate([t.name, arm_lbl, mode_lbl, str(len(t.steps))]):
@@ -981,7 +1286,7 @@ class ControlWindow(QMainWindow):
         msg = self.controller.create_demo_mock_trajectories_and_bind()
         self._refresh_trajectory_list()
         self._refresh_binding_table()
-        QMessageBox.information(self, "模拟演示路径", msg)
+        QMessageBox.information(self, "演示路径", msg)
 
     def _refresh_binding_table(self) -> None:
         scope = self.cmb_bind_scope.currentData() or TrajectoryManager.GLOBAL_KEY
@@ -989,6 +1294,7 @@ class ControlWindow(QMainWindow):
         self.tbl_bindings.setRowCount(len(slots))
 
         for row, slot in enumerate(slots):
+            self.tbl_bindings.setRowHeight(row, 42)
             self.tbl_bindings.setItem(row, 0, QTableWidgetItem(slot.display_name))
 
             direct = self.traj_mgr.get_direct_binding(slot, scope)
@@ -996,14 +1302,13 @@ class ControlWindow(QMainWindow):
             if direct:
                 bound_txt = direct
             elif resolved and scope != TrajectoryManager.GLOBAL_KEY:
-                bound_txt = f"(继承全局) {resolved.name}"
+                bound_txt = f"(继承) {resolved.name}"
             else:
                 bound_txt = "未绑定"
             b_item = QTableWidgetItem(bound_txt)
             b_item.setTextAlignment(Qt.AlignCenter)
             self.tbl_bindings.setItem(row, 1, b_item)
 
-            # 同型号机械臂的可选轨迹下拉框
             cmb = QComboBox()
             for t in self.traj_mgr.list_trajectories(arm_id=slot.arm_id):
                 cmb.addItem(t.name, t.name)
@@ -1013,11 +1318,10 @@ class ControlWindow(QMainWindow):
                     cmb.setCurrentIndex(idx)
             self.tbl_bindings.setCellWidget(row, 2, cmb)
 
-            # 绑定 / 解绑按钮
             btn_box = QWidget()
             hl = QHBoxLayout(btn_box)
-            hl.setContentsMargins(2, 2, 2, 2)
-            hl.setSpacing(4)
+            hl.setContentsMargins(4, 3, 4, 3)
+            hl.setSpacing(6)
             btn_b = QPushButton("绑定")
             btn_b.setObjectName("btnSuccess")
             btn_u = QPushButton("解绑")
@@ -1045,9 +1349,7 @@ class ControlWindow(QMainWindow):
         self._append_log(msg)
         self._refresh_binding_table()
 
-    # ==================================================================
-    # Tab 3: 系统配置事件
-    # ==================================================================
+    # ---- Tab 3 ----
     def _load_settings_to_ui(self) -> None:
         cfg = self.config_mgr.config
         for item, cb in self.rule_checks.items():
@@ -1081,7 +1383,7 @@ class ControlWindow(QMainWindow):
     def _on_scan_d405(self) -> None:
         devs = list_connected_d405_devices()
         if not devs:
-            QMessageBox.information(self, "扫描 D405", "未检测到已接入的 RealSense D405 设备（请检查 USB 3.0 连接）。")
+            QMessageBox.information(self, "扫描 D405", "未检测到已接入的 RealSense D405 设备。")
             return
         for cmb in (self.cmb_raw_sn, self.cmb_wrist_sn, self.cmb_brew_sn):
             cur = cmb.currentText()

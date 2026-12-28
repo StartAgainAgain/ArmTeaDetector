@@ -1,0 +1,6 @@
+{
+  "global": {
+    "arm1_home": "__HOME_ARM1__",
+    "arm2_home": "__HOME_ARM2__"
+  }
+}

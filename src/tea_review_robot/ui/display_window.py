@@ -1,15 +1,16 @@
-"""显示 UI 窗口（面向观众与评委的大屏/智慧屏展示端，与控制 UI 分屏运行）。"""
+"""显示 UI 窗口（面向观众与评委的大屏/智慧屏展示端 — 清爽高对比视觉布局）。"""
 
 from __future__ import annotations
 
+from typing import List
 from qtpy.QtCore import Qt, QTimer
+from qtpy.QtGui import QColor
 from qtpy.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QMainWindow,
-    QProgressBar,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -25,7 +26,15 @@ from tea_review_robot.workflow.controller import WorkflowController, WorkflowSta
 
 
 class DisplayWindow(QMainWindow):
-    """观众大屏展示窗口：实时画面、流程进度、倒计时、原茶/茶汤对照、AI 审评与 R/A/B 汇总表。"""
+    """观众大屏展示窗口：5段式清晰步骤条、实时画面、原茶/茶汤对照、AI 审评与 R/A/B 汇总表。"""
+
+    MACRO_STEPS = [
+        "1. 原茶拍摄与分析",
+        "2. 臂1 识码与投茶",
+        "3. 臂2 注水与静泡",
+        "4. 成品茶汤拍摄",
+        "5. AI 智能审评",
+    ]
 
     def __init__(self, controller: WorkflowController, cam_mgr: CameraManager):
         super().__init__()
@@ -34,7 +43,7 @@ class DisplayWindow(QMainWindow):
         self._active_live_role = CameraRole.RAW
 
         self.setWindowTitle("珠茶智能辅助审评机器人 — 智慧屏展示端")
-        self.resize(1360, 820)
+        self.resize(1380, 840)
         self.setStyleSheet(DISPLAY_UI_STYLE)
 
         self._build_ui()
@@ -42,7 +51,7 @@ class DisplayWindow(QMainWindow):
 
         self._live_timer = QTimer(self)
         self._live_timer.timeout.connect(self._refresh_live_view)
-        self._live_timer.start(100)  # 10Hz 平滑刷新大屏实时画面
+        self._live_timer.start(100)
 
         self._refresh_all_data()
 
@@ -50,107 +59,123 @@ class DisplayWindow(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
-        root.setContentsMargins(14, 12, 14, 12)
-        root.setSpacing(12)
+        root.setContentsMargins(18, 14, 18, 14)
+        root.setSpacing(14)
 
         # ---- 1. 顶部横幅 ----
         header = QFrame()
         header.setObjectName("headerBar")
         h_layout = QHBoxLayout(header)
-        h_layout.setContentsMargins(16, 10, 16, 10)
+        h_layout.setContentsMargins(20, 12, 20, 12)
 
-        self.lbl_title = QLabel("珠茶智能辅助审评机器人系统")
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        self.lbl_title = QLabel("珠茶智能辅助审评机器人")
         self.lbl_title.setObjectName("titleLabel")
+        lbl_sub = QLabel("GB/T 23776-2018 感官审评方法 · 双臂协同制样与视觉智能对照系统")
+        lbl_sub.setObjectName("subTitleLabel")
+        title_col.addWidget(self.lbl_title)
+        title_col.addWidget(lbl_sub)
 
-        self.lbl_sample_badge = QLabel("第 1 轮 | 当前茶样：R")
+        self.lbl_sample_badge = QLabel("第 1 轮 · 当前茶样：R")
         self.lbl_sample_badge.setObjectName("sampleBadge")
 
-        self.lbl_countdown = QLabel("状态：就绪")
+        self.lbl_countdown = QLabel("就绪")
         self.lbl_countdown.setObjectName("countdownLabel")
 
-        self.btn_fullscreen = QPushButton("全屏 (F11)")
+        self.btn_fullscreen = QPushButton("全屏 F11")
+        self.btn_fullscreen.setObjectName("subtleBtn")
         self.btn_fullscreen.clicked.connect(self.toggle_fullscreen)
 
-        h_layout.addWidget(self.lbl_title)
+        h_layout.addLayout(title_col)
         h_layout.addStretch()
         h_layout.addWidget(self.lbl_sample_badge)
-        h_layout.addSpacing(12)
+        h_layout.addSpacing(14)
         h_layout.addWidget(self.lbl_countdown)
-        h_layout.addSpacing(8)
+        h_layout.addSpacing(10)
         h_layout.addWidget(self.btn_fullscreen)
         root.addWidget(header)
 
-        # ---- 2. 流程进度条 ----
-        prog_row = QHBoxLayout()
-        self.lbl_stage = QLabel("当前阶段：就绪 / 选择茶样")
-        self.lbl_stage.setObjectName("stageLabel")
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setRange(0, 13)
-        self.progress_bar.setValue(0)
-        prog_row.addWidget(self.lbl_stage, 2)
-        prog_row.addWidget(self.progress_bar, 3)
-        root.addLayout(prog_row)
+        # ---- 2. 5段式清晰步骤条 ----
+        step_row = QHBoxLayout()
+        step_row.setSpacing(10)
+        self._step_pills: List[QLabel] = []
+        for idx, text in enumerate(self.MACRO_STEPS):
+            pill = QLabel(text)
+            pill.setObjectName("stepPending")
+            pill.setAlignment(Qt.AlignCenter)
+            self._step_pills.append(pill)
+            step_row.addWidget(pill, 1)
+            if idx < len(self.MACRO_STEPS) - 1:
+                arrow = QLabel("→")
+                arrow.setStyleSheet("color:#475569; font-size:16px; font-weight:bold;")
+                step_row.addWidget(arrow)
+        root.addLayout(step_row)
 
         # ---- 3. 中部三栏视觉展示 ----
         mid_row = QHBoxLayout()
-        mid_row.setSpacing(12)
+        mid_row.setSpacing(14)
 
-        # 3.1 实时镜头
+        # 3.1 实时工位画面
         live_card = QFrame()
         live_card.setObjectName("card")
         live_l = QVBoxLayout(live_card)
+        live_l.setContentsMargins(14, 12, 14, 12)
+        live_l.setSpacing(10)
+
         live_top = QHBoxLayout()
-        self.lbl_live_title = QLabel("实时工位画面（原料摄像头）")
+        self.lbl_live_title = QLabel("实时工位画面 · 原料摄像头")
         self.lbl_live_title.setObjectName("cardTitle")
-        btn_raw_v = QPushButton("原茶")
-        btn_wrist_v = QPushButton("腕部")
-        btn_brew_v = QPushButton("成品")
-        btn_raw_v.clicked.connect(lambda: self._switch_live_role(CameraRole.RAW))
-        btn_wrist_v.clicked.connect(lambda: self._switch_live_role(CameraRole.WRIST))
-        btn_brew_v.clicked.connect(lambda: self._switch_live_role(CameraRole.BREW))
         live_top.addWidget(self.lbl_live_title)
         live_top.addStretch()
-        live_top.addWidget(btn_raw_v)
-        live_top.addWidget(btn_wrist_v)
-        live_top.addWidget(btn_brew_v)
+        for label_txt, role in (("原茶", CameraRole.RAW), ("腕部", CameraRole.WRIST), ("成品", CameraRole.BREW)):
+            b = QPushButton(label_txt)
+            b.setObjectName("subtleBtn")
+            b.clicked.connect(lambda _=False, r=role: self._switch_live_role(r))
+            live_top.addWidget(b)
 
         self.lbl_live_img = QLabel("等待视频流...")
         self.lbl_live_img.setAlignment(Qt.AlignCenter)
         self.lbl_live_img.setMinimumSize(360, 260)
-        self.lbl_live_img.setStyleSheet("background:#020617; border-radius:6px;")
+        self.lbl_live_img.setStyleSheet("background:#020617; border-radius:8px; color:#64748b;")
+        self.lbl_live_stage = QLabel("当前状态：就绪 / 等待开始")
+        self.lbl_live_stage.setObjectName("kpiPill")
         live_l.addLayout(live_top)
         live_l.addWidget(self.lbl_live_img, 1)
+        live_l.addWidget(self.lbl_live_stage)
 
-        # 3.2 原茶干茶图 + 指标
+        # 3.2 原茶干茶图
         raw_card = QFrame()
         raw_card.setObjectName("card")
         raw_l = QVBoxLayout(raw_card)
-        t_raw = QLabel("原茶干茶图像与形态分析")
+        raw_l.setContentsMargins(14, 12, 14, 12)
+        raw_l.setSpacing(10)
+        t_raw = QLabel("原茶干茶形态分析")
         t_raw.setObjectName("cardTitle")
         self.lbl_raw_img = QLabel("尚未拍摄原茶")
         self.lbl_raw_img.setAlignment(Qt.AlignCenter)
-        self.lbl_raw_img.setMinimumSize(360, 240)
-        self.lbl_raw_img.setStyleSheet("background:#020617; border-radius:6px;")
-        self.lbl_raw_metrics = QLabel("颗粒数：-- | 疑似碎片占比：-- | 圆整度：--")
-        self.lbl_raw_metrics.setObjectName("metricLabel")
-        self.lbl_raw_metrics.setWordWrap(True)
+        self.lbl_raw_img.setMinimumSize(360, 260)
+        self.lbl_raw_img.setStyleSheet("background:#020617; border-radius:8px; color:#64748b;")
+        self.lbl_raw_metrics = QLabel("颗粒数：--  |  疑似碎片：--  |  圆整度：--")
+        self.lbl_raw_metrics.setObjectName("kpiPill")
         raw_l.addWidget(t_raw)
         raw_l.addWidget(self.lbl_raw_img, 1)
         raw_l.addWidget(self.lbl_raw_metrics)
 
-        # 3.3 泡好茶汤图 + 指标
+        # 3.3 泡好茶汤图
         brew_card = QFrame()
         brew_card.setObjectName("card")
         brew_l = QVBoxLayout(brew_card)
-        t_brew = QLabel("成品茶汤图像与色差分析")
+        brew_l.setContentsMargins(14, 12, 14, 12)
+        brew_l.setSpacing(10)
+        t_brew = QLabel("成品茶汤颜色与色差分析")
         t_brew.setObjectName("cardTitle")
         self.lbl_brew_img = QLabel("尚未拍摄泡好的茶")
         self.lbl_brew_img.setAlignment(Qt.AlignCenter)
-        self.lbl_brew_img.setMinimumSize(360, 240)
-        self.lbl_brew_img.setStyleSheet("background:#020617; border-radius:6px;")
-        self.lbl_brew_metrics = QLabel("CIE Lab：-- | 相对色差 ΔE*ab：-- | 偏色：--")
-        self.lbl_brew_metrics.setObjectName("metricLabel")
-        self.lbl_brew_metrics.setWordWrap(True)
+        self.lbl_brew_img.setMinimumSize(360, 260)
+        self.lbl_brew_img.setStyleSheet("background:#020617; border-radius:8px; color:#64748b;")
+        self.lbl_brew_metrics = QLabel("Lab：--  |  色差 ΔE*ab：--  |  偏色：--")
+        self.lbl_brew_metrics.setObjectName("kpiPill")
         brew_l.addWidget(t_brew)
         brew_l.addWidget(self.lbl_brew_img, 1)
         brew_l.addWidget(self.lbl_brew_metrics)
@@ -160,19 +185,21 @@ class DisplayWindow(QMainWindow):
         mid_row.addWidget(brew_card, 1)
         root.addLayout(mid_row, 3)
 
-        # ---- 4. 底部：AI 审评结论 + R/A/B 三样对照表 ----
+        # ---- 4. 底部：AI 审评结论 + 三样对照表 ----
         bot_row = QHBoxLayout()
-        bot_row.setSpacing(12)
+        bot_row.setSpacing(14)
 
         ai_card = QFrame()
         ai_card.setObjectName("card")
         ai_l = QVBoxLayout(ai_card)
+        ai_l.setContentsMargins(16, 12, 16, 12)
+        ai_l.setSpacing(8)
         ai_head = QHBoxLayout()
         t_ai = QLabel("AI (DeepSeek) 智能辅助审评报告")
         t_ai.setObjectName("cardTitle")
         self.lbl_disposition = QLabel("待审评")
         self.lbl_disposition.setStyleSheet(
-            "background:#334155; color:#f8fafc; padding:3px 10px; border-radius:6px; font-weight:bold;"
+            "background:#1e293b; color:#cbd5e1; padding:4px 12px; border-radius:8px; font-weight:700;"
         )
         ai_head.addWidget(t_ai)
         ai_head.addStretch()
@@ -181,21 +208,24 @@ class DisplayWindow(QMainWindow):
         self.txt_ai_report = QTextEdit()
         self.txt_ai_report.setObjectName("aiReport")
         self.txt_ai_report.setReadOnly(True)
-        self.txt_ai_report.setPlaceholderText("完成泡茶与成品拍摄后，此处自动展示 DeepSeek 标准术语辅助审评结论...")
+        self.txt_ai_report.setPlaceholderText("完成泡茶与成品拍摄后，此处将展示标准术语辅助审评报告...")
         ai_l.addLayout(ai_head)
         ai_l.addWidget(self.txt_ai_report, 1)
 
         cmp_card = QFrame()
         cmp_card.setObjectName("card")
         cmp_l = QVBoxLayout(cmp_card)
-        t_cmp = QLabel("本轮茶样三样对照汇总（以成交样 R 为参照）")
+        cmp_l.setContentsMargins(16, 12, 16, 12)
+        cmp_l.setSpacing(8)
+        t_cmp = QLabel("本轮茶样对照汇总（以成交样 R 为基准）")
         t_cmp.setObjectName("cardTitle")
         self.tbl_compare = QTableWidget(0, 7)
         self.tbl_compare.setHorizontalHeaderLabels(
-            ["样号", "状态", "识码", "碎片占比", "静泡(秒)", "相对色差 ΔE", "处置建议"]
+            ["样号", "当前状态", "识码", "碎片占比", "静泡", "色差 ΔE", "处置建议"]
         )
         self.tbl_compare.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.tbl_compare.verticalHeader().setVisible(False)
+        self.tbl_compare.setAlternatingRowColors(True)
         self.tbl_compare.setEditTriggers(QTableWidget.NoEditTriggers)
         cmp_l.addWidget(t_cmp)
         cmp_l.addWidget(self.tbl_compare, 1)
@@ -214,23 +244,54 @@ class DisplayWindow(QMainWindow):
 
     def _switch_live_role(self, role: CameraRole) -> None:
         self._active_live_role = role
-        self.lbl_live_title.setText(f"实时工位画面（{role.display_name}）")
+        self.lbl_live_title.setText(f"实时工位画面 · {role.display_name}")
+
+    def _stage_to_macro_index(self, stage: WorkflowStage) -> int:
+        if stage in (WorkflowStage.IDLE, WorkflowStage.ASK_RAW_CAPTURE, WorkflowStage.CONFIRM_RAW_IMAGE):
+            return 0
+        if stage in (WorkflowStage.ASK_FEED_TEA, WorkflowStage.ARM1_RUNNING):
+            return 1
+        if stage in (
+            WorkflowStage.ARM2_WATER_RUNNING,
+            WorkflowStage.WAIT_WATER,
+            WorkflowStage.ARM2_STEEP_RUNNING,
+            WorkflowStage.WAIT_STEEP,
+            WorkflowStage.ARM2_OBSERVE_RUNNING,
+        ):
+            return 2
+        if stage in (WorkflowStage.ASK_BREW_CAPTURE, WorkflowStage.CONFIRM_BREW_IMAGE):
+            return 3
+        return 4
+
+    def _update_macro_stepper(self, stage: WorkflowStage) -> None:
+        cur = self._stage_to_macro_index(stage)
+        for idx, pill in enumerate(self._step_pills):
+            if stage == WorkflowStage.COMPLETED or idx < cur:
+                name = "stepDone"
+            elif idx == cur and stage != WorkflowStage.IDLE:
+                name = "stepActive"
+            else:
+                name = "stepPending"
+            if pill.objectName() != name:
+                pill.setObjectName(name)
+                pill.style().unpolish(pill)
+                pill.style().polish(pill)
 
     def _on_stage_changed(self, stage_val: str, stage_name: str) -> None:
         stage = WorkflowStage(stage_val)
-        self.lbl_stage.setText(f"当前阶段：{stage_name}")
-        self.progress_bar.setValue(stage.step_index)
+        self.lbl_live_stage.setText(f"当前环节：{stage_name}")
+        self._update_macro_stepper(stage)
 
-        # 自动切换最贴合当前阶段的实时镜头
         if stage in (WorkflowStage.ASK_RAW_CAPTURE, WorkflowStage.CONFIRM_RAW_IMAGE):
             self._switch_live_role(CameraRole.RAW)
-        elif stage in (WorkflowStage.ARM1_RUNNING,):
+        elif stage == WorkflowStage.ARM1_RUNNING:
             self._switch_live_role(CameraRole.WRIST)
         elif stage in (WorkflowStage.ARM2_OBSERVE_RUNNING, WorkflowStage.ASK_BREW_CAPTURE, WorkflowStage.CONFIRM_BREW_IMAGE):
             self._switch_live_role(CameraRole.BREW)
 
         if stage not in (WorkflowStage.WAIT_WATER, WorkflowStage.WAIT_STEEP):
-            self.lbl_countdown.setText(f"状态：{stage_name.split(' ')[0]}")
+            short = stage_name.split("（")[0]
+            self.lbl_countdown.setText(short if len(short) <= 10 else short[:10] + "…")
 
     def _on_countdown_updated(self, label: str, remaining: int, _total: int) -> None:
         mins, secs = divmod(max(0, remaining), 60)
@@ -246,10 +307,13 @@ class DisplayWindow(QMainWindow):
     def _refresh_all_data(self) -> None:
         rec = self.controller.current_record
         if rec is not None:
-            self.lbl_sample_badge.setText(f"第 {self.controller.round_no} 轮 | 当前茶样：{rec.sample_id}（{rec.label}）")
+            self.lbl_sample_badge.setText(f"第 {self.controller.round_no} 轮 · 当前茶样：{rec.sample_id}（{rec.label}）")
 
-            # 原茶图与指标
-            raw_show = (rec.dry_features.annotated_image_path if rec.dry_features and rec.dry_features.annotated_image_path else rec.raw_image_path)
+            raw_show = (
+                rec.dry_features.annotated_image_path
+                if rec.dry_features and rec.dry_features.annotated_image_path
+                else rec.raw_image_path
+            )
             if raw_show:
                 pix = load_image_to_qpixmap(raw_show, self.lbl_raw_img.width() - 8, self.lbl_raw_img.height() - 8)
                 if not pix.isNull():
@@ -261,13 +325,16 @@ class DisplayWindow(QMainWindow):
             if rec.dry_features:
                 df = rec.dry_features
                 self.lbl_raw_metrics.setText(
-                    f"颗粒数：{df.particle_count} | 疑似碎片占比：{df.fragment_ratio_pct:.2f}% | 圆整度：{df.avg_roundness:.2f}"
+                    f"颗粒数：{df.particle_count}   |   疑似碎片：{df.fragment_ratio_pct:.2f}%   |   圆整度：{df.avg_roundness:.2f}"
                 )
             else:
-                self.lbl_raw_metrics.setText("颗粒数：-- | 疑似碎片占比：-- | 圆整度：--")
+                self.lbl_raw_metrics.setText("颗粒数：--   |   疑似碎片：--   |   圆整度：--")
 
-            # 泡好茶图与指标
-            brew_show = (rec.soup_features.annotated_image_path if rec.soup_features and rec.soup_features.annotated_image_path else rec.brew_image_path)
+            brew_show = (
+                rec.soup_features.annotated_image_path
+                if rec.soup_features and rec.soup_features.annotated_image_path
+                else rec.brew_image_path
+            )
             if brew_show:
                 pix = load_image_to_qpixmap(brew_show, self.lbl_brew_img.width() - 8, self.lbl_brew_img.height() - 8)
                 if not pix.isNull():
@@ -280,12 +347,11 @@ class DisplayWindow(QMainWindow):
                 sf = rec.soup_features
                 de_s = f"{sf.delta_e:.2f}" if sf.delta_e is not None else "基准"
                 self.lbl_brew_metrics.setText(
-                    f"CIE Lab：({sf.lab_l:.1f}, {sf.lab_a:.1f}, {sf.lab_b:.1f}) | 相对色差 ΔE*ab：{de_s} | {sf.color_shift_desc}"
+                    f"Lab({sf.lab_l:.1f}, {sf.lab_a:.1f}, {sf.lab_b:.1f})   |   ΔE*ab：{de_s}   |   {sf.color_shift_desc}"
                 )
             else:
-                self.lbl_brew_metrics.setText("CIE Lab：-- | 相对色差 ΔE*ab：-- | 偏色：--")
+                self.lbl_brew_metrics.setText("Lab：--   |   ΔE*ab：--   |   偏色：--")
 
-            # AI 报告
             if rec.ai_review:
                 ar = rec.ai_review
                 self.lbl_disposition.setText(ar.disposition)
@@ -293,20 +359,20 @@ class DisplayWindow(QMainWindow):
                 if "超限" in ar.disposition:
                     bg = "#dc2626"
                 self.lbl_disposition.setStyleSheet(
-                    f"background:{bg}; color:#ffffff; padding:3px 10px; border-radius:6px; font-weight:bold;"
+                    f"background:{bg}; color:#ffffff; padding:4px 14px; border-radius:8px; font-weight:700;"
                 )
                 self.txt_ai_report.setPlainText(ar.detailed_report)
             else:
                 self.lbl_disposition.setText("待审评")
                 self.lbl_disposition.setStyleSheet(
-                    "background:#334155; color:#f8fafc; padding:3px 10px; border-radius:6px; font-weight:bold;"
+                    "background:#1e293b; color:#cbd5e1; padding:4px 14px; border-radius:8px; font-weight:700;"
                 )
                 self.txt_ai_report.setPlainText("")
 
-        # 更新三样对照表
         recs = list(self.controller.records.values())
         self.tbl_compare.setRowCount(len(recs))
         for row, r in enumerate(recs):
+            self.tbl_compare.setRowHeight(row, 40)
             frag_s = f"{r.dry_features.fragment_ratio_pct:.2f}%" if r.dry_features else "--"
             steep_s = f"{r.steep_actual_s:.0f}s" if r.steep_actual_s > 0 else "--"
             if r.soup_features:
@@ -326,6 +392,13 @@ class DisplayWindow(QMainWindow):
             for col, val in enumerate(vals):
                 item = QTableWidgetItem(val)
                 item.setTextAlignment(Qt.AlignCenter)
+                if col == 6 and r.ai_review:
+                    if r.ai_review.disposition in ("参照基准", "转人工审评"):
+                        item.setForeground(QColor("#34d399"))
+                    elif "超限" in r.ai_review.disposition:
+                        item.setForeground(QColor("#f87171"))
+                    else:
+                        item.setForeground(QColor("#fbbf24"))
                 self.tbl_compare.setItem(row, col, item)
 
     def toggle_fullscreen(self) -> None:

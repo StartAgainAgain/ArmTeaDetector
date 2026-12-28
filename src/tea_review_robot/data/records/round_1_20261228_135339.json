@@ -1,0 +1,77 @@
+{
+  "round_no": 1,
+  "saved_at": "20261228_135339",
+  "records": {
+    "R": {
+      "sample_id": "R",
+      "label": "成交样 (R)",
+      "is_reference": true,
+      "round_no": 1,
+      "status": "3. 是否投茶？",
+      "scanned_code": "",
+      "raw_image_path": "/home/ligx/workspace/NSMSchoolMatch2/src/tea_review_robot/data/captures/r1_R_raw_20261228_135309.png",
+      "brew_image_path": "",
+      "water_wait_target_s": 120,
+      "water_wait_actual_s": 0.0,
+      "steep_target_s": 180,
+      "steep_actual_s": 0.0,
+      "steep_timeout_flag": false,
+      "timestamps": {
+        "raw_captured": 1798437189.288381
+      },
+      "dry_features": {
+        "fragment_ratio_pct": 1.78,
+        "particle_count": 27,
+        "avg_roundness": 0.4,
+        "mean_lab": [
+          80.67,
+          0.68,
+          -0.07
+        ],
+        "quality_valid": true,
+        "annotated_image_path": "/home/ligx/workspace/NSMSchoolMatch2/src/tea_review_robot/data/captures/r1_R_raw_ann_20261228_135309.png",
+        "summary": "检出颗粒 27 粒，疑似碎片面积占比 1.78%，平均圆整度 0.40，干茶色泽 Lab(80.7, 0.7, -0.1)"
+      },
+      "soup_features": null,
+      "ai_review": null
+    },
+    "A": {
+      "sample_id": "A",
+      "label": "生产样 A",
+      "is_reference": false,
+      "round_no": 1,
+      "status": "待检测",
+      "scanned_code": "",
+      "raw_image_path": "",
+      "brew_image_path": "",
+      "water_wait_target_s": 120,
+      "water_wait_actual_s": 0.0,
+      "steep_target_s": 180,
+      "steep_actual_s": 0.0,
+      "steep_timeout_flag": false,
+      "timestamps": {},
+      "dry_features": null,
+      "soup_features": null,
+      "ai_review": null
+    },
+    "B": {
+      "sample_id": "B",
+      "label": "生产样 B",
+      "is_reference": false,
+      "round_no": 1,
+      "status": "待检测",
+      "scanned_code": "",
+      "raw_image_path": "",
+      "brew_image_path": "",
+      "water_wait_target_s": 120,
+      "water_wait_actual_s": 0.0,
+      "steep_target_s": 180,
+      "steep_actual_s": 0.0,
+      "steep_timeout_flag": false,
+      "timestamps": {},
+      "dry_features": null,
+      "soup_features": null,
+      "ai_review": null
+    }
+  }
+}
