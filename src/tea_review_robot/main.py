@@ -39,9 +39,8 @@ def run_app() -> int:
     # 启动 3 路 D405 相机采集线程
     cam_mgr.start_all()
 
-    # 若处于 Mock 模式，默认自动连接模拟双臂方便开箱即测
-    if config_mgr.config.arm.mock_mode:
-        arm_mgr.connect_all()
+    # 自动尝试连接双臂（连接不会触发机械臂运动）
+    connect_results = arm_mgr.connect_all()
 
     # 创建双窗口：显示 UI + 控制 UI
     display_win = DisplayWindow(controller=controller, cam_mgr=cam_mgr)
@@ -54,6 +53,8 @@ def run_app() -> int:
         controller=controller,
         display_win=display_win,
     )
+    for _arm_id, (_ok, msg) in connect_results.items():
+        control_win._append_log(msg)
 
     # 若检测到多显示器（扩展屏/智慧屏），自动将显示 UI 移动到副屏
     screens = app.screens()

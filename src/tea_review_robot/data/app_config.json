@@ -11,12 +11,12 @@
     "default_speed": 25,
     "gripper_speed": 500,
     "gripper_force": 300,
-    "mock_mode": true
+    "mock_mode": false
   },
   "camera": {
-    "raw_serial": "",
-    "wrist_serial": "",
-    "brew_serial": "",
+    "raw_serial": "262622271744",
+    "wrist_serial": "409122272833",
+    "brew_serial": "352122274011",
     "width": 640,
     "height": 480,
     "fps": 15,
@@ -24,7 +24,7 @@
     "exposure_value": 10000,
     "lock_white_balance": false,
     "white_balance_value": 4600,
-    "mock_mode": true
+    "mock_mode": false
   },
   "rules": {
     "focus_items": [
