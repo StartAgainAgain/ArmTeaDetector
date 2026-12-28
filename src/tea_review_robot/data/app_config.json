@@ -1,0 +1,73 @@
+{
+  "arm": {
+    "arm1_ip": "192.168.1.18",
+    "arm1_port": 8080,
+    "arm1_model": "RM65",
+    "arm1_dof": 6,
+    "arm2_ip": "192.168.1.19",
+    "arm2_port": 8080,
+    "arm2_model": "RM75",
+    "arm2_dof": 7,
+    "default_speed": 25,
+    "gripper_speed": 500,
+    "gripper_force": 300,
+    "mock_mode": true
+  },
+  "camera": {
+    "raw_serial": "",
+    "wrist_serial": "",
+    "brew_serial": "",
+    "width": 640,
+    "height": 480,
+    "fps": 15,
+    "lock_exposure": false,
+    "exposure_value": 10000,
+    "lock_white_balance": false,
+    "white_balance_value": 4600,
+    "mock_mode": true
+  },
+  "rules": {
+    "focus_items": [
+      "形状",
+      "色泽",
+      "整碎",
+      "净度",
+      "汤色",
+      "香气",
+      "滋味",
+      "叶底"
+    ],
+    "fragment_diff_threshold_pct": 2.0,
+    "delta_e_threshold": 3.0,
+    "steep_tolerance_s": 5,
+    "custom_rule_note": "依据 GB/T 23776-2018《茶叶感官审评方法》与 GB/T 14487-2017《茶叶感官审评术语》，精制珠茶重点关注形状、色泽、整碎、净度、汤色、香气、滋味、叶底八项。系统基于原茶与原杯茶汤图像提供外形碎片提示与相对汤色数据，香气、滋味、叶底与最终等级由评茶人员复核。"
+  },
+  "timer": {
+    "water_wait_seconds": 120,
+    "steep_wait_seconds": 180
+  },
+  "ai": {
+    "api_base_url": "https://api.deepseek.com/v1",
+    "api_key": "",
+    "model": "deepseek-chat",
+    "timeout_seconds": 30,
+    "temperature": 0.3
+  },
+  "samples": [
+    {
+      "sample_id": "R",
+      "label": "成交样 (R)",
+      "is_reference": true
+    },
+    {
+      "sample_id": "A",
+      "label": "生产样 A",
+      "is_reference": false
+    },
+    {
+      "sample_id": "B",
+      "label": "生产样 B",
+      "is_reference": false
+    }
+  ]
+}
