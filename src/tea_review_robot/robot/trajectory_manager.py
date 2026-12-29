@@ -158,28 +158,22 @@ class TrajectoryManager:
         if not ok or len(joints) != arm_id.dof:
             return False, f"读取 {arm_id.display_name} 当前关节角失败，请确认已连接"
 
+        grip_ok, grip_pos = drv.get_gripper_position()
+        grip_note = "（未检测到夹爪，仅记录关节角）"
+        if grip_ok:
+            grip_note = f" | 初始夹爪开合度: {grip_pos}"
+
         steps = [
             TrajectoryStep(
                 step_type=StepType.JOINT_MOVE.value,
                 joints=joints,
                 speed=self.arm_manager.arm_cfg.default_speed,
                 note="初始位置",
+                gripper_pos=grip_pos if grip_ok else None,
+                gripper_speed=gripper_speed,
+                gripper_force=gripper_force,
             )
         ]
-
-        grip_ok, grip_pos = drv.get_gripper_position()
-        grip_note = "（未检测到夹爪，仅记录关节角）"
-        if grip_ok:
-            steps.append(
-                TrajectoryStep(
-                    step_type=StepType.GRIPPER_POS.value,
-                    position=grip_pos,
-                    speed=gripper_speed,
-                    force=gripper_force,
-                    note=f"初始夹爪开合度({grip_pos})",
-                )
-            )
-            grip_note = f" | 初始夹爪开合度: {grip_pos}"
 
         traj_name = f"__HOME_{arm_id.value.upper()}__"
         traj = Trajectory(
@@ -434,8 +428,21 @@ class TrajectoryManager:
 
             st = step.step_type
             if st == StepType.JOINT_MOVE.value:
+                # 1) 先等待机械臂完全运动到位
                 ok, msg = drv.move_j(step.joints, speed=step.speed or default_speed, block=True)
                 moved_to_start = True
+                # 2) 若该一体化路点带有夹爪开合度，再严格阻塞等待夹爪彻底到位后才进入下一路点
+                if ok and step.gripper_pos is not None:
+                    if stop_event is not None and stop_event.is_set():
+                        drv.stop_motion()
+                        return False, f"轨迹「{name}」已被急停/中止"
+                    ok, msg = drv.gripper_set_position(
+                        position=step.gripper_pos,
+                        speed=step.gripper_speed or 50,
+                        force=step.gripper_force or 40,
+                        block=True,
+                        stop_event=stop_event,
+                    )
             elif st == StepType.JOINT_CANFD.value:
                 if not moved_to_start:
                     # 连续轨迹首点先用 MoveJ 安全平滑到位
@@ -455,18 +462,21 @@ class TrajectoryManager:
                     speed=step.speed or self.arm_manager.arm_cfg.gripper_speed,
                     force=step.force or self.arm_manager.arm_cfg.gripper_force,
                     block=True,
+                    stop_event=stop_event,
                 )
             elif st == StepType.GRIPPER_RELEASE.value:
                 ok, msg = drv.gripper_release(
                     speed=step.speed or self.arm_manager.arm_cfg.gripper_speed,
                     block=True,
+                    stop_event=stop_event,
                 )
             elif st == StepType.GRIPPER_POS.value:
                 ok, msg = drv.gripper_set_position(
                     position=step.position,
                     speed=step.speed or 50,
-                    force=step.force or 50,
+                    force=step.force or 40,
                     block=True,
+                    stop_event=stop_event,
                 )
             elif st == StepType.WAIT.value:
                 wait_s = max(0.0, float(step.duration))

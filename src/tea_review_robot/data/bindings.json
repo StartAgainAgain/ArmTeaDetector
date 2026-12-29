@@ -1,6 +1,39 @@
 {
   "global": {
     "arm1_home": "__HOME_ARM1__",
-    "arm2_home": "__HOME_ARM2__"
+    "arm2_home": "__HOME_ARM2__",
+    "arm1_scan": "__HOME_ARM1__",
+    "arm1_feed": "R投茶",
+    "arm1_handover": "R茶样取杯放交接处",
+    "arm2_to_heater": "__HOME_ARM2__",
+    "arm2_press_water": "__HOME_ARM2__",
+    "arm2_to_steep": "__HOME_ARM2__",
+    "arm2_to_observe": "__HOME_ARM2__"
+  },
+  "R": {
+    "arm1_scan": "__HOME_ARM1__",
+    "arm1_feed": "R投茶",
+    "arm1_handover": "R茶样取杯放交接处",
+    "arm2_to_heater": "__HOME_ARM2__",
+    "arm2_press_water": "__HOME_ARM2__",
+    "arm2_to_steep": "__HOME_ARM2__",
+    "arm2_to_observe": "__HOME_ARM2__"
+  },
+  "A": {
+    "arm1_scan": "__HOME_ARM1__",
+    "arm1_handover": "R茶样取杯放交接处",
+    "arm2_to_heater": "__HOME_ARM2__",
+    "arm2_press_water": "__HOME_ARM2__",
+    "arm2_to_steep": "__HOME_ARM2__",
+    "arm2_to_observe": "__HOME_ARM2__"
+  },
+  "B": {
+    "arm1_scan": "__HOME_ARM1__",
+    "arm1_feed": "R投茶",
+    "arm1_handover": "R茶样取杯放交接处",
+    "arm2_to_heater": "__HOME_ARM2__",
+    "arm2_press_water": "__HOME_ARM2__",
+    "arm2_to_steep": "__HOME_ARM2__",
+    "arm2_to_observe": "__HOME_ARM2__"
   }
 }

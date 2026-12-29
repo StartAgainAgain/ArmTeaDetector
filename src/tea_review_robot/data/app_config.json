@@ -33,8 +33,6 @@
       "整碎",
       "净度",
       "汤色",
-      "香气",
-      "滋味",
       "叶底"
     ],
     "fragment_diff_threshold_pct": 2.0,
@@ -48,7 +46,7 @@
   },
   "ai": {
     "api_base_url": "https://api.deepseek.com/v1",
-    "api_key": "",
+    "api_key": "sk-99f7dfe9d6b14148914109243f043d1e",
     "model": "deepseek-chat",
     "timeout_seconds": 30,
     "temperature": 0.3

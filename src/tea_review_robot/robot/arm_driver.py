@@ -41,7 +41,7 @@ class BaseArmDriver(ABC):
         ...
 
     @abstractmethod
-    def get_joint_degrees(self) -> Tuple[bool, List[float]]:
+    def get_joint_degrees(self, non_blocking: bool = False) -> Tuple[bool, List[float]]:
         ...
 
     @abstractmethod
@@ -69,16 +69,32 @@ class BaseArmDriver(ABC):
         ...
 
     @abstractmethod
-    def gripper_pick(self, speed: int = 500, force: int = 300, block: bool = True) -> Tuple[bool, str]:
+    def gripper_pick(
+        self,
+        speed: int = 50,
+        force: int = 40,
+        block: bool = True,
+        stop_event: Optional[threading.Event] = None,
+    ) -> Tuple[bool, str]:
         ...
 
     @abstractmethod
-    def gripper_release(self, speed: int = 500, block: bool = True) -> Tuple[bool, str]:
+    def gripper_release(
+        self,
+        speed: int = 50,
+        block: bool = True,
+        stop_event: Optional[threading.Event] = None,
+    ) -> Tuple[bool, str]:
         ...
 
     @abstractmethod
     def gripper_set_position(
-        self, position: int = 500, speed: int = 50, force: int = 50, block: bool = True
+        self,
+        position: int = 500,
+        speed: int = 50,
+        force: int = 40,
+        block: bool = True,
+        stop_event: Optional[threading.Event] = None,
     ) -> Tuple[bool, str]:
         ...
 
@@ -98,6 +114,8 @@ class RealManArmDriver(BaseArmDriver):
     ZX_REG_SPEED = 0x0104  # 速度 (1~100)
     ZX_REG_FORCE = 0x0105  # 力度 (1~100)
     ZX_REG_TRIG = 0x0108   # 写 1 触发运动
+    ZX_REG_STATUS = 0x0606 # 运行状态 (0=静止/到位, 非0=运动中)
+    ZX_REG_CUR_POS = 0x060D # 实时位置反馈
 
     def __init__(self, arm_id: ArmId, ip: str, port: int = 8080):
         super().__init__(arm_id, ip, port)
@@ -105,6 +123,7 @@ class RealManArmDriver(BaseArmDriver):
         self._handle = None
         self._zx_initialized = False
         self._last_gripper_pos = 1000
+        self._cached_joints: List[float] = []
 
     def connect(self) -> Tuple[bool, str]:
         with self._lock:
@@ -163,15 +182,87 @@ class RealManArmDriver(BaseArmDriver):
             self._zx_initialized = False
             return f"夹爪探测跳过({exc})"
 
-    def _zhixing_move(self, position: int, speed: int = 50, force: int = 50, block: bool = True) -> Tuple[bool, str]:
-        """通过三代控制器 Modbus RTU 寄存器控制知行夹爪开合。"""
+    def _wait_zhixing_complete(
+        self,
+        prev_pos: int,
+        target_pos: int,
+        speed: int,
+        stop_event: Optional[threading.Event] = None,
+        timeout_s: float = 5.0,
+    ) -> Tuple[bool, str]:
+        """真正阻塞等待知行夹爪运动/夹紧完成：结合行程最短耗时 + 轮询 0x0606 状态与 0x060D 位置稳定。"""
+        from Robotic_Arm.rm_robot_interface import rm_peripheral_read_write_params_t
+
+        delta = abs(target_pos - prev_pos)
+        if delta <= 5:
+            return True, "夹爪已在目标开合度"
+
+        # 按行程比例和速度估算合理的最短等待，避免运动刚启动就误判静止
+        spd_factor = max(0.25, min(1.0, speed / 100.0))
+        min_wait_s = min(1.8, max(0.35, (delta / 1000.0) * (1.2 / spd_factor)))
+        t0 = time.monotonic()
+
+        p_stat = rm_peripheral_read_write_params_t(
+            port=self.ZX_PORT, address=self.ZX_REG_STATUS, device=self.ZX_SLAVE_ID, num=1
+        )
+        p_pos = rm_peripheral_read_write_params_t(
+            port=self.ZX_PORT, address=self.ZX_REG_CUR_POS, device=self.ZX_SLAVE_ID, num=1
+        )
+
+        last_fb: Optional[int] = None
+        stable_ticks = 0
+
+        while True:
+            if stop_event is not None and stop_event.is_set():
+                return False, "夹爪等待被急停中止"
+
+            elapsed = time.monotonic() - t0
+            if elapsed >= timeout_s:
+                return True, f"夹爪等待超时({timeout_s:.1f}s)继续"
+
+            ret_s, stat_val = self._arm.rm_read_holding_registers(p_stat)
+            ret_p, fb_pos = self._arm.rm_read_holding_registers(p_pos)
+
+            if elapsed >= min_wait_s:
+                stat_idle = (ret_s == 0 and stat_val == 0)
+                if ret_p == 0:
+                    if last_fb is not None and abs(fb_pos - last_fb) <= 2:
+                        stable_ticks += 1
+                    else:
+                        stable_ticks = 0
+                    last_fb = fb_pos
+                else:
+                    stable_ticks += 1
+
+                if stat_idle and stable_ticks >= 2:
+                    # 额外留 0.12s 机械稳态余量再返回，确保拿放稳固
+                    if stop_event is not None:
+                        stop_event.wait(0.12)
+                    else:
+                        time.sleep(0.12)
+                    return True, f"夹爪已到位({elapsed:.2f}s)"
+
+            if stop_event is not None:
+                if stop_event.wait(0.08):
+                    return False, "夹爪等待被急停中止"
+            else:
+                time.sleep(0.08)
+
+    def _zhixing_move(
+        self,
+        position: int,
+        speed: int = 50,
+        force: int = 40,
+        block: bool = True,
+        stop_event: Optional[threading.Event] = None,
+    ) -> Tuple[bool, str]:
+        """通过三代控制器 Modbus RTU 寄存器控制知行夹爪开合，block=True 时等待完全到位。"""
         with self._lock:
             if not self._connected or self._arm is None:
                 return False, f"{self.arm_id.display_name} 未连接"
             try:
                 from Robotic_Arm.rm_robot_interface import rm_peripheral_read_write_params_t
 
-                # 将 UI/配置中的 1~1000 或 1~100 统一归一化为知行 1~100 档位
                 spd = speed if speed <= 100 else max(1, min(100, int(round(speed / 10.0))))
                 frc = force if force <= 100 else max(1, min(100, int(round(force / 10.0))))
                 pos = max(0, min(1000, int(position)))
@@ -187,9 +278,10 @@ class RealManArmDriver(BaseArmDriver):
                         return False, f"{self.arm_id.display_name} 末端未检测到知行夹爪（Modbus 无应答）"
                     if val_i == 0:
                         self._arm.rm_write_single_register(p_init, 1)
-                        time.sleep(0.8)
+                        time.sleep(1.0)
                     self._zx_initialized = True
 
+                prev_pos = self._last_gripper_pos
                 for addr, val in (
                     (self.ZX_REG_POS, pos),
                     (self.ZX_REG_SPEED, spd),
@@ -205,8 +297,10 @@ class RealManArmDriver(BaseArmDriver):
 
                 self._last_gripper_pos = pos
                 if block:
-                    time.sleep(0.6)
-                return True, f"{self.arm_id.display_name} 知行夹爪已执行 -> 位置:{pos}, 速度:{spd}%, 力度:{frc}%"
+                    ok_w, w_msg = self._wait_zhixing_complete(prev_pos, pos, spd, stop_event=stop_event)
+                    if not ok_w:
+                        return False, w_msg
+                return True, f"{self.arm_id.display_name} 知行夹爪已到位 -> 位置:{pos}, 速度:{spd}%, 力度:{frc}%"
             except Exception as exc:
                 return False, f"知行夹爪控制异常: {exc}"
 
@@ -230,17 +324,49 @@ class RealManArmDriver(BaseArmDriver):
             return f"自由度不匹配：{self.arm_id.display_name} 需要 {self.dof} 轴，收到 {len(joints)} 轴"
         return None
 
-    def get_joint_degrees(self) -> Tuple[bool, List[float]]:
-        with self._lock:
+    def get_joint_degrees(self, non_blocking: bool = False) -> Tuple[bool, List[float]]:
+        if non_blocking:
+            acquired = self._lock.acquire(blocking=False)
+            if not acquired:
+                return (len(self._cached_joints) == self.dof), list(self._cached_joints)
+        else:
+            self._lock.acquire()
+        try:
             if not self._connected or self._arm is None:
                 return False, []
             try:
                 ret, joints = self._arm.rm_get_joint_degree()
                 if ret == 0 and joints is not None:
-                    return True, [round(float(x), 3) for x in joints[: self.dof]]
-                return False, []
+                    res = [round(float(x), 3) for x in joints[: self.dof]]
+                    self._cached_joints = res
+                    return True, res
+                return (len(self._cached_joints) == self.dof), list(self._cached_joints)
             except Exception:
-                return False, []
+                return (len(self._cached_joints) == self.dof), list(self._cached_joints)
+        finally:
+            self._lock.release()
+
+    def _describe_controller_err(self) -> str:
+        """读取控制器当前报错码并转成易懂提示。"""
+        if self._arm is None:
+            return ""
+        try:
+            ret, state = self._arm.rm_get_current_arm_state()
+            if ret == 0 and isinstance(state, dict):
+                err_info = state.get("err", {})
+                errs = err_info.get("err", []) if isinstance(err_info, dict) else []
+                if errs:
+                    hints = []
+                    for code in errs:
+                        cs = str(code)
+                        if cs == "4109":
+                            hints.append("4109(碰撞保护，请检查是否压桌并点「清报错」)")
+                        else:
+                            hints.append(cs)
+                    return "，控制器报错: " + ", ".join(hints)
+        except Exception:
+            pass
+        return ""
 
     def move_j(self, joints: List[float], speed: int = 25, block: bool = True) -> Tuple[bool, str]:
         err = self._validate_joints(joints)
@@ -253,8 +379,10 @@ class RealManArmDriver(BaseArmDriver):
                 v = max(1, min(100, int(speed)))
                 ret = self._arm.rm_movej(list(joints), v, 0, 0, 1 if block else 0)
                 if ret == 0:
+                    self._cached_joints = [round(float(x), 3) for x in joints[: self.dof]]
                     return True, "MoveJ 完成"
-                return False, f"MoveJ 失败，错误码: {ret}"
+                detail = self._describe_controller_err()
+                return False, f"MoveJ 失败，错误码: {ret}{detail}"
             except Exception as exc:
                 return False, f"MoveJ 异常: {exc}"
 
@@ -325,19 +453,35 @@ class RealManArmDriver(BaseArmDriver):
             except Exception as exc:
                 return False, f"清除报错异常: {exc}"
 
-    def gripper_pick(self, speed: int = 500, force: int = 300, block: bool = True) -> Tuple[bool, str]:
+    def gripper_pick(
+        self,
+        speed: int = 50,
+        force: int = 40,
+        block: bool = True,
+        stop_event: Optional[threading.Event] = None,
+    ) -> Tuple[bool, str]:
         """知行夹爪夹紧（目标位置 0）。"""
-        return self._zhixing_move(position=0, speed=speed, force=force, block=block)
+        return self._zhixing_move(position=0, speed=speed, force=force, block=block, stop_event=stop_event)
 
-    def gripper_release(self, speed: int = 500, block: bool = True) -> Tuple[bool, str]:
+    def gripper_release(
+        self,
+        speed: int = 50,
+        block: bool = True,
+        stop_event: Optional[threading.Event] = None,
+    ) -> Tuple[bool, str]:
         """知行夹爪松开（目标位置 1000）。"""
-        return self._zhixing_move(position=1000, speed=speed, force=50, block=block)
+        return self._zhixing_move(position=1000, speed=speed, force=50, block=block, stop_event=stop_event)
 
     def gripper_set_position(
-        self, position: int = 500, speed: int = 50, force: int = 50, block: bool = True
+        self,
+        position: int = 500,
+        speed: int = 50,
+        force: int = 40,
+        block: bool = True,
+        stop_event: Optional[threading.Event] = None,
     ) -> Tuple[bool, str]:
         """知行夹爪移动到指定开合度（0=全闭 ~ 1000=全开，速度 1~100，力度 1~100）。"""
-        return self._zhixing_move(position=position, speed=speed, force=force, block=block)
+        return self._zhixing_move(position=position, speed=speed, force=force, block=block, stop_event=stop_event)
 
     def get_gripper_position(self) -> Tuple[bool, int]:
         with self._lock:
@@ -378,7 +522,7 @@ class MockArmDriver(BaseArmDriver):
             self._connected = False
             self._drag_teaching = False
 
-    def get_joint_degrees(self) -> Tuple[bool, List[float]]:
+    def get_joint_degrees(self, non_blocking: bool = False) -> Tuple[bool, List[float]]:
         with self._lock:
             if not self._connected:
                 return False, []
@@ -437,20 +581,36 @@ class MockArmDriver(BaseArmDriver):
     def clear_error(self) -> Tuple[bool, str]:
         return True, f"[模拟] {self.arm_id.display_name} 已清除报错"
 
-    def gripper_pick(self, speed: int = 500, force: int = 300, block: bool = True) -> Tuple[bool, str]:
+    def gripper_pick(
+        self,
+        speed: int = 50,
+        force: int = 40,
+        block: bool = True,
+        stop_event: Optional[threading.Event] = None,
+    ) -> Tuple[bool, str]:
         if block:
             time.sleep(0.12)
-        self._gripper_pos = 100
+        self._gripper_pos = 0
         return True, f"[模拟] {self.arm_id.display_name} 知行夹爪夹紧 (force={force})"
 
-    def gripper_release(self, speed: int = 500, block: bool = True) -> Tuple[bool, str]:
+    def gripper_release(
+        self,
+        speed: int = 50,
+        block: bool = True,
+        stop_event: Optional[threading.Event] = None,
+    ) -> Tuple[bool, str]:
         if block:
             time.sleep(0.12)
         self._gripper_pos = 1000
         return True, f"[模拟] {self.arm_id.display_name} 知行夹爪松开"
 
     def gripper_set_position(
-        self, position: int = 500, speed: int = 50, force: int = 50, block: bool = True
+        self,
+        position: int = 500,
+        speed: int = 50,
+        force: int = 40,
+        block: bool = True,
+        stop_event: Optional[threading.Event] = None,
     ) -> Tuple[bool, str]:
         if block:
             time.sleep(0.1)

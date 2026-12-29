@@ -546,24 +546,21 @@ class ControlWindow(QMainWindow):
         vw.setSpacing(8)
 
         wb1 = QHBoxLayout()
-        btn_wp_add = QPushButton("+ 记录路点")
+        btn_wp_add = QPushButton("+ 记录路点(臂+夹爪)")
+        btn_wp_add.setObjectName("btnSuccess")
         btn_wp_add.clicked.connect(self._on_wp_add_joint)
-        btn_wp_gp_pos = QPushButton("+ 记录开合度")
-        btn_wp_gp_pos.setObjectName("btnSuccess")
+        self.chk_wp_with_gripper = QCheckBox("含夹爪开合度")
+        self.chk_wp_with_gripper.setChecked(True)
+        btn_wp_gp_pos = QPushButton("+ 仅夹爪")
+        btn_wp_gp_pos.setObjectName("btnSecondary")
         btn_wp_gp_pos.clicked.connect(self._on_wp_add_gripper_pos)
-        btn_wp_pick = QPushButton("+ 夹紧(0)")
-        btn_wp_pick.setObjectName("btnSecondary")
-        btn_wp_pick.clicked.connect(lambda: self._on_wp_add_gripper(StepType.GRIPPER_PICK))
-        btn_wp_rel = QPushButton("+ 松开(1000)")
-        btn_wp_rel.setObjectName("btnSecondary")
-        btn_wp_rel.clicked.connect(lambda: self._on_wp_add_gripper(StepType.GRIPPER_RELEASE))
         self.spn_wp_wait = QDoubleSpinBox()
         self.spn_wp_wait.setRange(0.1, 60.0)
         self.spn_wp_wait.setValue(0.5)
         btn_wp_wait = QPushButton("+ 等待s")
         btn_wp_wait.setObjectName("btnSecondary")
         btn_wp_wait.clicked.connect(self._on_wp_add_wait)
-        for item in (btn_wp_add, btn_wp_gp_pos, btn_wp_pick, btn_wp_rel, self.spn_wp_wait, btn_wp_wait):
+        for item in (btn_wp_add, self.chk_wp_with_gripper, btn_wp_gp_pos, self.spn_wp_wait, btn_wp_wait):
             wb1.addWidget(item)
         vw.addLayout(wb1)
 
@@ -945,19 +942,21 @@ class ControlWindow(QMainWindow):
         cam_ok = sum(1 for r in CameraRole if self.cam_mgr.get_status(r)[0])
         self.lbl_cam_status.setText(f"● D405: {cam_ok}/3 在线")
 
-        arm_id = ArmId(self.cmb_teach_arm.currentData())
-        drv = self.arm_mgr.get_arm(arm_id)
-        ok, joints = drv.get_joint_degrees()
-        if ok:
-            self.lbl_joints.setText("关节角: " + "  ".join(f"J{i+1}:{j:6.2f}°" for i, j in enumerate(joints)))
-        else:
-            self.lbl_joints.setText("关节角: 机械臂未连接")
-        self.btn_drag_toggle.setText("关闭拖动示教" if drv.is_drag_teaching else "开启拖动示教")
-        if self.traj_mgr.is_continuous_recording:
-            tot, gcnt = self.traj_mgr.get_recording_stats()
-            self.lbl_cont_stats.setText(f"● 正在连续录制：已记录 {tot} 步（含 {gcnt} 个夹爪开合动作）")
-        else:
-            self.lbl_cont_stats.setText("未录制（录制中点击上方「夹紧/松开/执行开合度」会自动写入轨迹）")
+        # 仅在「路径示教与绑定」页签时非阻塞读取关节角，绝不卡死 Qt 主线程
+        if self.tabs.currentIndex() == 1:
+            arm_id = ArmId(self.cmb_teach_arm.currentData())
+            drv = self.arm_mgr.get_arm(arm_id)
+            ok, joints = drv.get_joint_degrees(non_blocking=True)
+            if ok:
+                self.lbl_joints.setText("关节角: " + "  ".join(f"J{i+1}:{j:6.2f}°" for i, j in enumerate(joints)))
+            else:
+                self.lbl_joints.setText("关节角: 机械臂未连接")
+            self.btn_drag_toggle.setText("关闭拖动示教" if drv.is_drag_teaching else "开启拖动示教")
+            if self.traj_mgr.is_continuous_recording:
+                tot, gcnt = self.traj_mgr.get_recording_stats()
+                self.lbl_cont_stats.setText(f"● 正在连续录制：已记录 {tot} 步（含 {gcnt} 个夹爪开合动作）")
+            else:
+                self.lbl_cont_stats.setText("未录制（录制中点击上方「夹紧/松开/执行开合度」会自动写入轨迹）")
 
         for role, lbl in self.preview_labels.items():
             frame = self.cam_mgr.get_frame(role)
@@ -1149,18 +1148,37 @@ class ControlWindow(QMainWindow):
 
     def _on_wp_add_joint(self) -> None:
         arm_id = self._current_teach_arm_id()
-        ok, joints = self.arm_mgr.get_arm(arm_id).get_joint_degrees()
+        drv = self.arm_mgr.get_arm(arm_id)
+        ok, joints = drv.get_joint_degrees()
         if not ok:
             QMessageBox.warning(self, "记录路点", f"无法读取 {arm_id.display_name} 关节角，请先连接机械臂")
             return
+
+        g_pos = None
+        g_spd = self.spn_gp_speed.value()
+        g_frc = self.spn_gp_force.value()
+        if self.chk_wp_with_gripper.isChecked():
+            g_ok, cur_pos = drv.get_gripper_position()
+            # 在线夹爪优先读取当前真实开合度（与滑块同步），未装夹爪则不写入夹爪动作
+            if g_ok:
+                g_pos = cur_pos
+                self.spn_gp_pos.setValue(cur_pos)
+
         step = TrajectoryStep(
             step_type=StepType.JOINT_MOVE.value,
             joints=joints,
             speed=self.config_mgr.config.arm.default_speed,
             note=f"路点{len(self._wp_steps) + 1}",
+            gripper_pos=g_pos,
+            gripper_speed=g_spd,
+            gripper_force=g_frc,
         )
         self._wp_steps.append(step)
-        self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 关节路点: {[round(j, 1) for j in joints]}")
+        j_str = str([round(j, 1) for j in joints])
+        if g_pos is not None:
+            self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 路点: {j_str} | 夹爪:{g_pos} (速{g_spd}%,力{g_frc}%)")
+        else:
+            self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 路点: {j_str} (无夹爪动作)")
 
     def _on_wp_add_gripper(self, st: StepType) -> None:
         spd = self.spn_gp_speed.value()

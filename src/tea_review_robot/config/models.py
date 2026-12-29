@@ -93,11 +93,15 @@ class OperationSlot(str, Enum):
 class TrajectoryStep:
     step_type: str  # StepType.value
     joints: List[float] = field(default_factory=list)
-    speed: int = 25          # 机械臂速度百分比 (1-100) 或夹爪速度 (1-1000)
-    force: int = 300         # 夹爪力度 (1-1000)
-    position: int = 500      # 夹爪目标位置 (0-1000)
+    speed: int = 25          # 机械臂速度百分比 (1-100) 或夹爪速度 (1-100)
+    force: int = 40          # 夹爪力度 (1-100)
+    position: int = 500      # 独立夹爪步骤的目标位置 (0-1000)
     duration: float = 0.0    # 等待秒数或采样间隔
     note: str = ""
+    # 一体化路点字段：在 JOINT_MOVE 路点到位后同步执行并等待夹爪到位
+    gripper_pos: Optional[int] = None
+    gripper_speed: int = 50
+    gripper_force: int = 40
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

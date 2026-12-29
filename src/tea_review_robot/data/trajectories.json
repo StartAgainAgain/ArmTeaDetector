@@ -20,7 +20,10 @@
         "force": 300,
         "position": 500,
         "duration": 0.0,
-        "note": "初始位置"
+        "note": "初始位置",
+        "gripper_pos": null,
+        "gripper_speed": 50,
+        "gripper_force": 40
       },
       {
         "step_type": "gripper_pos",
@@ -29,7 +32,10 @@
         "force": 40,
         "position": 0,
         "duration": 0.0,
-        "note": "初始夹爪开合度(0)"
+        "note": "初始夹爪开合度(0)",
+        "gripper_pos": null,
+        "gripper_speed": 50,
+        "gripper_force": 40
       }
     ],
     "description": "机械臂1 (RM65-6轴) 初始位置（含夹爪）",
@@ -58,15 +64,18 @@
         "force": 300,
         "position": 500,
         "duration": 0.0,
-        "note": "初始位置"
+        "note": "初始位置",
+        "gripper_pos": null,
+        "gripper_speed": 50,
+        "gripper_force": 40
       }
     ],
     "description": "机械臂2 (RM75-7轴) 初始位置（含夹爪）",
     "created_at": 1798445473.8014212,
     "updated_at": 1798445473.8014255
   },
-  "茶样R的交接位": {
-    "name": "茶样R的交接位",
+  "R茶样取杯放交接处": {
+    "name": "R茶样取杯放交接处",
     "arm_id": "arm1",
     "dof": 6,
     "mode": "waypoint",
@@ -75,181 +84,322 @@
       {
         "step_type": "joint_move",
         "joints": [
-          51.433,
-          74.133,
-          107.053,
-          -9.695,
-          -88.293,
-          -54.956
+          59.924,
+          82.915,
+          112.666,
+          7.492,
+          -103.179,
+          -52.399
         ],
         "speed": 25,
-        "force": 300,
+        "force": 40,
         "position": 500,
         "duration": 0.0,
-        "note": "路点1"
-      },
-      {
-        "step_type": "gripper_pos",
-        "joints": [],
-        "speed": 20,
-        "force": 40,
-        "position": 1000,
-        "duration": 0.0,
-        "note": "开合度1000"
+        "note": "路点1",
+        "gripper_pos": 0,
+        "gripper_speed": 50,
+        "gripper_force": 40
       },
       {
         "step_type": "joint_move",
         "joints": [
-          54.107,
-          76.372,
-          86.22,
-          -9.669,
-          -65.199,
-          -54.946
+          59.926,
+          82.916,
+          112.667,
+          7.494,
+          -103.179,
+          -52.4
         ],
         "speed": 25,
-        "force": 300,
+        "force": 40,
         "position": 500,
         "duration": 0.0,
-        "note": "路点3"
-      },
-      {
-        "step_type": "gripper_pos",
-        "joints": [],
-        "speed": 20,
-        "force": 40,
-        "position": 0,
-        "duration": 0.0,
-        "note": "开合度0"
+        "note": "路点2",
+        "gripper_pos": 1000,
+        "gripper_speed": 50,
+        "gripper_force": 40
       },
       {
         "step_type": "joint_move",
         "joints": [
-          54.189,
-          69.616,
-          86.2,
-          -9.718,
-          -65.758,
-          -54.884
+          60.658,
+          80.575,
+          94.374,
+          7.389,
+          -81.849,
+          -56.765
         ],
         "speed": 25,
-        "force": 300,
+        "force": 40,
         "position": 500,
         "duration": 0.0,
-        "note": "路点5"
-      },
-      {
-        "step_type": "gripper_pos",
-        "joints": [],
-        "speed": 20,
-        "force": 40,
-        "position": 0,
-        "duration": 0.0,
-        "note": "开合度0"
+        "note": "路点3",
+        "gripper_pos": 1000,
+        "gripper_speed": 50,
+        "gripper_force": 40
       },
       {
         "step_type": "joint_move",
         "joints": [
-          72.193,
-          74.278,
-          86.308,
-          -9.628,
-          -64.37,
-          -56.424
+          60.658,
+          80.571,
+          94.372,
+          7.389,
+          -81.849,
+          -56.762
         ],
         "speed": 25,
-        "force": 300,
+        "force": 40,
         "position": 500,
         "duration": 0.0,
-        "note": "路点7"
-      },
-      {
-        "step_type": "gripper_pos",
-        "joints": [],
-        "speed": 20,
-        "force": 40,
-        "position": 0,
-        "duration": 0.0,
-        "note": "开合度0"
+        "note": "路点4",
+        "gripper_pos": 0,
+        "gripper_speed": 50,
+        "gripper_force": 40
       },
       {
         "step_type": "joint_move",
         "joints": [
-          71.678,
-          78.917,
-          86.381,
-          -9.567,
-          -70.216,
-          -56.454
+          60.641,
+          73.417,
+          94.378,
+          7.41,
+          -81.883,
+          -56.748
         ],
         "speed": 25,
-        "force": 300,
+        "force": 40,
         "position": 500,
         "duration": 0.0,
-        "note": "路点9"
-      },
-      {
-        "step_type": "gripper_pos",
-        "joints": [],
-        "speed": 20,
-        "force": 40,
-        "position": 0,
-        "duration": 0.0,
-        "note": "开合度0"
+        "note": "路点5",
+        "gripper_pos": 0,
+        "gripper_speed": 50,
+        "gripper_force": 40
       },
       {
         "step_type": "joint_move",
         "joints": [
-          71.676,
-          78.917,
-          86.38,
-          -9.565,
-          -70.217,
-          -56.454
+          79.518,
+          72.305,
+          94.312,
+          7.407,
+          -72.004,
+          -56.815
         ],
         "speed": 25,
-        "force": 300,
+        "force": 40,
         "position": 500,
         "duration": 0.0,
-        "note": "路点11"
-      },
-      {
-        "step_type": "gripper_pos",
-        "joints": [],
-        "speed": 20,
-        "force": 40,
-        "position": 1000,
-        "duration": 0.0,
-        "note": "开合度1000"
+        "note": "路点6",
+        "gripper_pos": 0,
+        "gripper_speed": 50,
+        "gripper_force": 40
       },
       {
         "step_type": "joint_move",
         "joints": [
-          69.474,
-          50.387,
-          88.558,
-          -10.17,
-          -51.248,
-          -56.659
+          79.385,
+          79.898,
+          95.409,
+          7.502,
+          -81.76,
+          -56.652
         ],
         "speed": 25,
-        "force": 300,
+        "force": 40,
         "position": 500,
         "duration": 0.0,
-        "note": "路点13"
+        "note": "路点7",
+        "gripper_pos": 0,
+        "gripper_speed": 50,
+        "gripper_force": 40
       },
       {
-        "step_type": "gripper_pos",
-        "joints": [],
-        "speed": 20,
+        "step_type": "joint_move",
+        "joints": [
+          79.383,
+          79.898,
+          95.408,
+          7.506,
+          -81.758,
+          -56.648
+        ],
+        "speed": 25,
         "force": 40,
-        "position": 1000,
+        "position": 500,
         "duration": 0.0,
-        "note": "开合度1000"
+        "note": "路点8",
+        "gripper_pos": 1000,
+        "gripper_speed": 50,
+        "gripper_force": 40
+      },
+      {
+        "step_type": "joint_move",
+        "joints": [
+          80.443,
+          59.887,
+          95.443,
+          7.45,
+          -72.35,
+          -56.804
+        ],
+        "speed": 25,
+        "force": 40,
+        "position": 500,
+        "duration": 0.0,
+        "note": "路点9",
+        "gripper_pos": 1000,
+        "gripper_speed": 50,
+        "gripper_force": 40
+      },
+      {
+        "step_type": "joint_move",
+        "joints": [
+          79.771,
+          59.287,
+          121.863,
+          42.602,
+          -91.994,
+          -56.848
+        ],
+        "speed": 25,
+        "force": 40,
+        "position": 500,
+        "duration": 0.0,
+        "note": "路点10",
+        "gripper_pos": 1000,
+        "gripper_speed": 50,
+        "gripper_force": 40
       }
     ],
     "description": "",
-    "created_at": 1798448958.5970283,
-    "updated_at": 1798448958.5970378
+    "created_at": 1798453507.983375,
+    "updated_at": 1798453507.9838579
+  },
+  "R投茶": {
+    "name": "R投茶",
+    "arm_id": "arm1",
+    "dof": 6,
+    "mode": "waypoint",
+    "sample_rate_hz": 20.0,
+    "steps": [
+      {
+        "step_type": "joint_move",
+        "joints": [
+          75.035,
+          76.275,
+          109.903,
+          81.638,
+          -86.895,
+          -56.563
+        ],
+        "speed": 25,
+        "force": 40,
+        "position": 500,
+        "duration": 0.0,
+        "note": "路点1",
+        "gripper_pos": 1000,
+        "gripper_speed": 50,
+        "gripper_force": 40
+      },
+      {
+        "step_type": "joint_move",
+        "joints": [
+          75.033,
+          76.274,
+          109.904,
+          81.638,
+          -86.895,
+          -56.564
+        ],
+        "speed": 25,
+        "force": 40,
+        "position": 500,
+        "duration": 0.0,
+        "note": "路点2",
+        "gripper_pos": 0,
+        "gripper_speed": 50,
+        "gripper_force": 40
+      },
+      {
+        "step_type": "joint_move",
+        "joints": [
+          75.077,
+          57.523,
+          110.148,
+          76.293,
+          -97.027,
+          -67.718
+        ],
+        "speed": 25,
+        "force": 40,
+        "position": 500,
+        "duration": 0.0,
+        "note": "路点3",
+        "gripper_pos": 0,
+        "gripper_speed": 50,
+        "gripper_force": 40
+      },
+      {
+        "step_type": "joint_move",
+        "joints": [
+          74.555,
+          23.509,
+          105.015,
+          114.233,
+          -74.171,
+          -65.982
+        ],
+        "speed": 25,
+        "force": 40,
+        "position": 500,
+        "duration": 0.0,
+        "note": "路点4",
+        "gripper_pos": 0,
+        "gripper_speed": 50,
+        "gripper_force": 40
+      },
+      {
+        "step_type": "joint_move",
+        "joints": [
+          74.555,
+          23.51,
+          105.017,
+          114.231,
+          -74.168,
+          -65.982
+        ],
+        "speed": 25,
+        "force": 40,
+        "position": 500,
+        "duration": 0.0,
+        "note": "路点5",
+        "gripper_pos": 1000,
+        "gripper_speed": 50,
+        "gripper_force": 40
+      },
+      {
+        "step_type": "joint_move",
+        "joints": [
+          74.555,
+          23.51,
+          105.017,
+          114.233,
+          -74.168,
+          -65.983
+        ],
+        "speed": 25,
+        "force": 40,
+        "position": 500,
+        "duration": 0.0,
+        "note": "路点6",
+        "gripper_pos": 0,
+        "gripper_speed": 50,
+        "gripper_force": 40
+      }
+    ],
+    "description": "",
+    "created_at": 1798453592.190249,
+    "updated_at": 1798453592.1902704
   }
 }
