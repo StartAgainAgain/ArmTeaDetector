@@ -401,5 +401,133 @@
     "description": "",
     "created_at": 1798453592.190249,
     "updated_at": 1798453592.1902704
+  },
+  "R放杯到热水器": {
+    "name": "R放杯到热水器",
+    "arm_id": "arm2",
+    "dof": 7,
+    "mode": "waypoint",
+    "sample_rate_hz": 20.0,
+    "steps": [
+      {
+        "step_type": "joint_move",
+        "joints": [
+          -24.408,
+          66.2,
+          -4.106,
+          83.81,
+          -0.688,
+          -58.863,
+          -0.898
+        ],
+        "speed": 25,
+        "force": 40,
+        "position": 500,
+        "duration": 0.0,
+        "note": "路点1",
+        "gripper_pos": null,
+        "gripper_speed": 50,
+        "gripper_force": 40
+      }
+    ],
+    "description": "",
+    "created_at": 1798537716.874854,
+    "updated_at": 1798537716.8748615
+  },
+  "R点击热水器取水": {
+    "name": "R点击热水器取水",
+    "arm_id": "arm2",
+    "dof": 7,
+    "mode": "waypoint",
+    "sample_rate_hz": 20.0,
+    "steps": [
+      {
+        "step_type": "joint_move",
+        "joints": [
+          -3.904,
+          66.202,
+          -4.107,
+          83.816,
+          -0.708,
+          -58.919,
+          -0.899
+        ],
+        "speed": 25,
+        "force": 40,
+        "position": 500,
+        "duration": 0.0,
+        "note": "路点1",
+        "gripper_pos": null,
+        "gripper_speed": 50,
+        "gripper_force": 40
+      }
+    ],
+    "description": "",
+    "created_at": 1798537774.00672,
+    "updated_at": 1798537774.006727
+  },
+  "R放置静泡区": {
+    "name": "R放置静泡区",
+    "arm_id": "arm2",
+    "dof": 7,
+    "mode": "waypoint",
+    "sample_rate_hz": 20.0,
+    "steps": [
+      {
+        "step_type": "joint_move",
+        "joints": [
+          12.755,
+          66.207,
+          -4.119,
+          92.809,
+          -0.822,
+          -57.26,
+          -0.899
+        ],
+        "speed": 25,
+        "force": 40,
+        "position": 500,
+        "duration": 0.0,
+        "note": "路点1",
+        "gripper_pos": null,
+        "gripper_speed": 50,
+        "gripper_force": 40
+      }
+    ],
+    "description": "",
+    "created_at": 1798537800.633572,
+    "updated_at": 1798537800.6335776
+  },
+  "R放至观察区": {
+    "name": "R放至观察区",
+    "arm_id": "arm2",
+    "dof": 7,
+    "mode": "waypoint",
+    "sample_rate_hz": 20.0,
+    "steps": [
+      {
+        "step_type": "joint_move",
+        "joints": [
+          33.066,
+          65.138,
+          -4.103,
+          92.79,
+          -1.777,
+          -97.325,
+          -0.898
+        ],
+        "speed": 25,
+        "force": 40,
+        "position": 500,
+        "duration": 0.0,
+        "note": "路点1",
+        "gripper_pos": null,
+        "gripper_speed": 50,
+        "gripper_force": 40
+      }
+    ],
+    "description": "",
+    "created_at": 1798537837.345256,
+    "updated_at": 1798537837.3452613
   }
 }

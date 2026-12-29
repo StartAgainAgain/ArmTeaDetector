@@ -459,7 +459,7 @@ class WorkflowController(QObject):
             tol = self.config_mgr.config.rules.steep_tolerance_s
             rec.steep_timeout_flag = (actual_steep - steep_target) > tol
 
-            # --- 阶段 6：机械臂 2 (RM75) 移杯至观察区 ---
+            # --- 阶段 6：机械臂 2 (RM75) 移杯至观察区 -> 回初始位 ---
             self._set_stage(WorkflowStage.ARM2_OBSERVE_RUNNING)
             ok, msg = self.traj_mgr.execute_operation(
                 OperationSlot.ARM2_TO_OBSERVE, sample_id, self._stop_event, self._log
@@ -468,7 +468,14 @@ class WorkflowController(QObject):
                 raise RuntimeError(msg)
             rec.timestamps["at_observe"] = time.time()
 
-            self._log(f"[{sample_id}] 茶杯已送至观察区，等待操作员确认是否拍摄泡好的茶")
+            # 2号臂放稳茶杯后自动回初始位（让出观察区俯拍镜头视野）
+            ok, msg = self.traj_mgr.execute_operation(
+                OperationSlot.ARM2_HOME, TrajectoryManager.GLOBAL_KEY, self._stop_event, self._log
+            )
+            if not ok:
+                raise RuntimeError(msg)
+
+            self._log(f"[{sample_id}] 茶杯已送至观察区且 2 号臂已回初始位，等待操作员确认是否拍摄泡好的茶")
             self._set_stage(WorkflowStage.ASK_BREW_CAPTURE)
 
         except Exception as exc:
