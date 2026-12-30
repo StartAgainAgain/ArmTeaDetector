@@ -1,9 +1,10 @@
-"""3 路 Intel RealSense D405 摄像头采集管理（pyrealsense2 + 序列号绑定 + 曝光/白平衡锁定 + Mock 演示源）。"""
+"""6 路混合摄像头采集管理（4 路 USB 摄像头 + 2 路 RealSense D405 + Mock 演示源）。"""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+import glob
 import threading
 import time
 import cv2
@@ -14,7 +15,7 @@ from tea_review_robot.config.settings import CameraConfig
 
 
 def list_connected_d405_devices() -> List[Dict[str, str]]:
-    """枚举当前接入工控机的 RealSense 设备序列号列表。"""
+    """枚举当前接入工控机的 Intel RealSense D405 设备序列号列表。"""
     devices: List[Dict[str, str]] = []
     try:
         import pyrealsense2 as rs
@@ -33,17 +34,48 @@ def list_connected_d405_devices() -> List[Dict[str, str]]:
     return devices
 
 
+def list_connected_usb_cameras() -> List[Dict[str, str]]:
+    """枚举当前接入工控机的普通 USB 摄像头（自动过滤 RealSense 节点与无效元数据节点）。"""
+    devices: List[Dict[str, str]] = []
+    video_nodes = sorted(
+        glob.glob("/dev/video*"),
+        key=lambda p: int(p.replace("/dev/video", "")) if p.replace("/dev/video", "").isdigit() else 999,
+    )
+    for dev_path in video_nodes:
+        vname = Path(dev_path).name
+        sys_name_path = Path(f"/sys/class/video4linux/{vname}/name")
+        hw_name = ""
+        if sys_name_path.exists():
+            try:
+                hw_name = sys_name_path.read_text(encoding="utf-8", errors="ignore").strip()
+            except Exception:
+                hw_name = ""
+        # 跳过 Intel RealSense 虚拟/深度/红外节点，避免与 D405 混在一起
+        if "realsense" in hw_name.lower() or "intel(r) realsense" in hw_name.lower():
+            continue
+
+        cap = cv2.VideoCapture(dev_path, cv2.CAP_V4L2)
+        if not cap.isOpened():
+            continue
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        ok, frame = cap.read()
+        cap.release()
+        if ok and frame is not None and frame.size > 0:
+            devices.append({"device": dev_path, "name": hw_name or "USB Camera"})
+    return devices
+
+
 def _generate_mock_frame(role: CameraRole, width: int, height: int, sample_hint: str = "R") -> np.ndarray:
-    """生成用于无实机调试的高质量演示帧（支持 OpenCV 干茶与茶汤真实算法测试）。"""
+    """生成用于无实机调试的高质量演示帧（适配 6 路摄像头角色）。"""
     img = np.full((height, width, 3), (235, 238, 236), dtype=np.uint8)
     ts = time.strftime("%H:%M:%S")
 
     if role == CameraRole.RAW:
-        # 白色评茶盘背景 + 精制珠茶颗粒（深墨绿色紧结圆粒 + 少量碎片）
         cv2.rectangle(img, (40, 40), (width - 40, height - 40), (245, 246, 244), -1)
         cv2.rectangle(img, (40, 40), (width - 40, height - 40), (180, 185, 180), 2)
         rng = np.random.default_rng(42 if sample_hint == "R" else (101 if sample_hint == "A" else 202))
-        # 完整珠茶颗粒
         for _ in range(55):
             cx = int(rng.integers(75, width - 75))
             cy = int(rng.integers(75, height - 75))
@@ -52,51 +84,52 @@ def _generate_mock_frame(role: CameraRole, width: int, height: int, sample_hint:
             angle = int(rng.integers(0, 180))
             color = (int(rng.integers(32, 48)), int(rng.integers(62, 85)), int(rng.integers(38, 55)))
             cv2.ellipse(img, (cx, cy), (rx, ry), angle, 0, 360, color, -1)
-        # 少量碎末（生产样 A 稍多，模拟"略碎"）
         frag_cnt = 28 if sample_hint == "A" else 8
         for _ in range(frag_cnt):
             cx = int(rng.integers(75, width - 75))
             cy = int(rng.integers(75, height - 75))
             r = int(rng.integers(3, 6))
-            color = (38, 72, 45)
-            cv2.circle(img, (cx, cy), r, color, -1)
-        cv2.putText(img, f"[MOCK D405 RAW] Sample:{sample_hint} {ts}", (12, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (40, 90, 50), 2)
+            cv2.circle(img, (cx, cy), r, (38, 72, 45), -1)
+        cv2.putText(img, f"[MOCK USB RAW] Sample:{sample_hint} {ts}", (12, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (40, 90, 50), 2)
 
-    elif role == CameraRole.WRIST:
-        # 腕部识码相机画面（模拟俯视杯口标签）
+    elif role in (CameraRole.WRIST_RM65, CameraRole.WRIST_RM75):
         img[:] = (45, 50, 56)
-        cv2.rectangle(img, (width // 2 - 120, height // 2 - 90), (width // 2 + 120, height // 2 + 90), (230, 232, 230), -1)
-        cv2.rectangle(img, (width // 2 - 120, height // 2 - 90), (width // 2 + 120, height // 2 + 90), (100, 180, 120), 2)
-        cv2.putText(img, f"CUP CODE: {sample_hint}", (width // 2 - 95, height // 2 + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (25, 30, 35), 2)
-        cv2.putText(img, f"[MOCK D405 WRIST] {ts}", (12, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (180, 220, 190), 2)
+        tag = "RM65 WRIST" if role == CameraRole.WRIST_RM65 else "RM75 WRIST"
+        cv2.rectangle(img, (width // 2 - 120, height // 2 - 80), (width // 2 + 120, height // 2 + 80), (230, 232, 230), -1)
+        cv2.rectangle(img, (width // 2 - 120, height // 2 - 80), (width // 2 + 120, height // 2 + 80), (100, 180, 120), 2)
+        cv2.putText(img, f"{tag} · {sample_hint}", (width // 2 - 105, height // 2 + 5), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (25, 30, 35), 2)
+        cv2.putText(img, f"[MOCK D405 {tag}] {ts}", (12, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (180, 220, 190), 2)
 
-    elif role == CameraRole.BREW:
-        # 俯拍直筒白瓷杯 + 黄绿色茶汤
+    elif role in (CameraRole.BREW1, CameraRole.BREW2):
         img[:] = (210, 214, 212)
         cx, cy = width // 2, height // 2
         outer_r = min(width, height) // 3
         inner_r = int(outer_r * 0.84)
-        # 白瓷杯沿
         cv2.circle(img, (cx, cy), outer_r, (248, 250, 250), -1)
         cv2.circle(img, (cx, cy), outer_r, (180, 184, 184), 3)
-        # 茶汤颜色（BGR：根据 sample_hint 微调明暗/黄绿）
         if sample_hint == "B":
-            soup_bgr = (68, 175, 192)   # 略深偏黄
+            soup_bgr = (68, 175, 192)
         elif sample_hint == "A":
-            soup_bgr = (92, 196, 205)   # 接近参照
+            soup_bgr = (92, 196, 205)
         else:
-            soup_bgr = (98, 202, 208)   # 成交样 R 黄绿明亮
+            soup_bgr = (98, 202, 208)
         cv2.circle(img, (cx, cy), inner_r, soup_bgr, -1)
-        # 模拟少量杯底沉叶
         cv2.ellipse(img, (cx - 18, cy + 12), (22, 11), 35, 0, 360, (48, 95, 62), -1)
         cv2.ellipse(img, (cx + 24, cy - 16), (18, 9), -20, 0, 360, (52, 102, 68), -1)
-        cv2.putText(img, f"[MOCK D405 BREW] Sample:{sample_hint} {ts}", (12, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (40, 80, 50), 2)
+        cam_idx = "1" if role == CameraRole.BREW1 else "2"
+        cv2.putText(img, f"[MOCK USB BREW-{cam_idx}] Sample:{sample_hint} {ts}", (12, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (40, 80, 50), 2)
+
+    elif role == CameraRole.OVERVIEW:
+        img[:] = (30, 38, 48)
+        cv2.rectangle(img, (30, 60), (width - 30, height - 40), (50, 65, 80), 2)
+        cv2.putText(img, "01 RAW   |   02 RM65   |   03 RM75   |   04 BREW", (42, height // 2), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (180, 230, 200), 2)
+        cv2.putText(img, f"[MOCK USB OVERVIEW] {ts}", (12, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (160, 210, 240), 2)
 
     return img
 
 
-class SingleD405Camera:
-    """单路 RealSense D405 采集线程（支持真实 SDK 采图与 Mock 演示源）。"""
+class SingleCameraWorker:
+    """单路摄像头采集线程：自动根据 CameraRole 选择 RealSense D405 (pyrealsense2) 或 USB (OpenCV V4L2)。"""
 
     def __init__(self, role: CameraRole, cfg: CameraConfig):
         self.role = role
@@ -111,12 +144,16 @@ class SingleD405Camera:
         self._sample_hint = "R"
 
     @property
-    def serial_number(self) -> str:
-        if self.role == CameraRole.RAW:
-            return self.cfg.raw_serial.strip()
-        if self.role == CameraRole.WRIST:
-            return self.cfg.wrist_serial.strip()
-        return self.cfg.brew_serial.strip()
+    def device_id(self) -> str:
+        mapping = {
+            CameraRole.RAW: self.cfg.raw_usb,
+            CameraRole.BREW1: self.cfg.brew1_usb,
+            CameraRole.BREW2: self.cfg.brew2_usb,
+            CameraRole.OVERVIEW: self.cfg.overview_usb,
+            CameraRole.WRIST_RM65: self.cfg.wrist_rm65_serial,
+            CameraRole.WRIST_RM75: self.cfg.wrist_rm75_serial,
+        }
+        return (mapping[self.role] or "").strip()
 
     @property
     def is_connected(self) -> bool:
@@ -151,7 +188,7 @@ class SingleD405Camera:
         with self._lock:
             return None if self._latest_frame is None else self._latest_frame.copy()
 
-    def _apply_sensor_options(self, profile) -> None:
+    def _apply_d405_options(self, profile) -> None:
         try:
             import pyrealsense2 as rs
 
@@ -168,21 +205,18 @@ class SingleD405Camera:
         except Exception:
             pass
 
-    def _run_loop(self) -> None:
-        sn = self.serial_number
-        if self.cfg.mock_mode or not sn:
-            self._is_mock = True
-            self._connected = True
-            self._status_msg = "模拟模式" if self.cfg.mock_mode else "未绑定SN(模拟画面)"
-            interval = 1.0 / max(5, min(30, self.cfg.fps))
-            while not self._stop_event.is_set():
-                frame = _generate_mock_frame(self.role, self.cfg.width, self.cfg.height, self._sample_hint)
-                with self._lock:
-                    self._latest_frame = frame
-                self._stop_event.wait(interval)
-            return
+    def _run_mock_loop(self, reason: str) -> None:
+        self._is_mock = True
+        self._connected = True
+        self._status_msg = reason
+        interval = 1.0 / max(5, min(30, self.cfg.fps))
+        while not self._stop_event.is_set():
+            frame = _generate_mock_frame(self.role, self.cfg.width, self.cfg.height, self._sample_hint)
+            with self._lock:
+                self._latest_frame = frame
+            self._stop_event.wait(interval)
 
-        # 真实 RealSense D405 采集
+    def _run_d405_loop(self, sn: str) -> None:
         try:
             import pyrealsense2 as rs
 
@@ -197,7 +231,7 @@ class SingleD405Camera:
                 int(self.cfg.fps),
             )
             profile = pipeline.start(rs_cfg)
-            self._apply_sensor_options(profile)
+            self._apply_d405_options(profile)
             self._is_mock = False
             self._connected = True
             self._status_msg = f"D405 已连接 (SN:{sn[-6:]})"
@@ -224,19 +258,69 @@ class SingleD405Camera:
             self._connected = False
             self._status_msg = f"D405 打开失败: {exc}"
 
+    def _run_usb_loop(self, dev_str: str) -> None:
+        src = int(dev_str) if dev_str.isdigit() else dev_str
+        cap = cv2.VideoCapture(src, cv2.CAP_V4L2)
+        if not cap.isOpened():
+            cap = cv2.VideoCapture(src)
+        if not cap.isOpened():
+            self._connected = False
+            self._status_msg = f"USB 相机打开失败 ({dev_str})"
+            return
+
+        # 启用 MJPG 以保障 4 路 USB 摄像头同开时不占满 USB 总线带宽
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, int(self.cfg.width))
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, int(self.cfg.height))
+        cap.set(cv2.CAP_PROP_FPS, int(self.cfg.fps))
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+        self._is_mock = False
+        self._connected = True
+        self._status_msg = f"USB 已连接 ({dev_str})"
+        interval = 1.0 / max(5, min(30, self.cfg.fps))
+
+        try:
+            while not self._stop_event.is_set():
+                ok, frame = cap.read()
+                if ok and frame is not None and frame.size > 0:
+                    with self._lock:
+                        self._latest_frame = frame.copy()
+                else:
+                    self._stop_event.wait(0.1)
+                self._stop_event.wait(interval * 0.5)
+        finally:
+            cap.release()
+            self._connected = False
+
+    def _run_loop(self) -> None:
+        dev_id = self.device_id
+        if self.cfg.mock_mode:
+            self._run_mock_loop("模拟模式")
+            return
+        if not dev_id:
+            self._connected = False
+            self._status_msg = "未绑定设备"
+            return
+
+        if self.role.is_d405:
+            self._run_d405_loop(dev_id)
+        else:
+            self._run_usb_loop(dev_id)
+
 
 class CameraManager:
-    """统一管理 3 路 RealSense D405 摄像头。"""
+    """统一管理 6 路摄像头（4 USB + 2 D405）。"""
 
     def __init__(self, cam_cfg: CameraConfig):
         self.cam_cfg = cam_cfg
-        self.cameras: Dict[CameraRole, SingleD405Camera] = {}
+        self.cameras: Dict[CameraRole, SingleCameraWorker] = {}
         self._build_cameras()
 
     def _build_cameras(self) -> None:
         self.stop_all()
         for role in CameraRole:
-            self.cameras[role] = SingleD405Camera(role, self.cam_cfg)
+            self.cameras[role] = SingleCameraWorker(role, self.cam_cfg)
 
     def start_all(self) -> None:
         for cam in self.cameras.values():

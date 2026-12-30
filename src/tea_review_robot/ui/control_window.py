@@ -52,7 +52,11 @@ from tea_review_robot.robot.trajectory_manager import TrajectoryManager
 from tea_review_robot.ui.display_window import DisplayWindow
 from tea_review_robot.ui.styles import CONTROL_UI_STYLE, bgr_to_qpixmap
 from tea_review_robot.vision.barcode_scanner import BarcodeScanner
-from tea_review_robot.vision.camera_manager import CameraManager, list_connected_d405_devices
+from tea_review_robot.vision.camera_manager import (
+    CameraManager,
+    list_connected_d405_devices,
+    list_connected_usb_cameras,
+)
 from tea_review_robot.workflow.controller import WorkflowController, WorkflowStage
 
 
@@ -121,7 +125,7 @@ class ControlWindow(QMainWindow):
         self.lbl_arm1_status.setObjectName("statusPillOff")
         self.lbl_arm2_status = QLabel("● 2号臂 RM75: 检测中")
         self.lbl_arm2_status.setObjectName("statusPillOff")
-        self.lbl_cam_status = QLabel("● D405: 0/3")
+        self.lbl_cam_status = QLabel("● 相机: 0/6")
         self.lbl_cam_status.setObjectName("statusPillInfo")
         self.lbl_wrist_code = QLabel("识码: --")
         self.lbl_wrist_code.setObjectName("statusPillInfo")
@@ -764,30 +768,47 @@ class ControlWindow(QMainWindow):
         fl_arm.addRow(self.chk_arm_mock)
         row_hw.addWidget(grp_arms, 1)
 
-        grp_cam = QGroupBox("3 路 RealSense D405 摄像头配置")
+        grp_cam = QGroupBox("6 路摄像头配置（4 路 USB + 2 路 D405）")
         fl_cam = QFormLayout(grp_cam)
         fl_cam.setSpacing(8)
-        btn_scan_d405 = QPushButton("🔍 扫描已接入的 D405 序列号")
+        scan_row = QHBoxLayout()
+        btn_scan_usb = QPushButton("🔍 扫描 USB 摄像头")
+        btn_scan_usb.clicked.connect(self._on_scan_usb)
+        btn_scan_d405 = QPushButton("🔍 扫描 D405 序列号")
         btn_scan_d405.clicked.connect(self._on_scan_d405)
-        fl_cam.addRow(btn_scan_d405)
-        self.cmb_raw_sn = QComboBox()
-        self.cmb_raw_sn.setEditable(True)
-        self.cmb_wrist_sn = QComboBox()
-        self.cmb_wrist_sn.setEditable(True)
-        self.cmb_brew_sn = QComboBox()
-        self.cmb_brew_sn.setEditable(True)
-        self.chk_lock_exp = QCheckBox("锁定曝光(μs)")
+        scan_row.addWidget(btn_scan_usb)
+        scan_row.addWidget(btn_scan_d405)
+        fl_cam.addRow(scan_row)
+
+        self.cmb_raw_usb = QComboBox()
+        self.cmb_raw_usb.setEditable(True)
+        self.cmb_brew1_usb = QComboBox()
+        self.cmb_brew1_usb.setEditable(True)
+        self.cmb_brew2_usb = QComboBox()
+        self.cmb_brew2_usb.setEditable(True)
+        self.cmb_overview_usb = QComboBox()
+        self.cmb_overview_usb.setEditable(True)
+        self.cmb_rm65_sn = QComboBox()
+        self.cmb_rm65_sn.setEditable(True)
+        self.cmb_rm75_sn = QComboBox()
+        self.cmb_rm75_sn.setEditable(True)
+
+        self.chk_lock_exp = QCheckBox("D405锁定曝光(μs)")
         self.spn_exp_val = QSpinBox()
         self.spn_exp_val.setRange(100, 100000)
         self.spn_exp_val.setSingleStep(500)
-        self.chk_lock_wb = QCheckBox("锁定白平衡(K)")
+        self.chk_lock_wb = QCheckBox("D405锁定白平衡(K)")
         self.spn_wb_val = QSpinBox()
         self.spn_wb_val.setRange(2800, 6500)
         self.spn_wb_val.setSingleStep(100)
         self.chk_cam_mock = QCheckBox("开启摄像头模拟模式（无实机调试）")
-        fl_cam.addRow("原料摄像头 SN:", self.cmb_raw_sn)
-        fl_cam.addRow("腕部识码 SN:", self.cmb_wrist_sn)
-        fl_cam.addRow("成品摄像头 SN:", self.cmb_brew_sn)
+
+        fl_cam.addRow("原料摄像头 (USB):", self.cmb_raw_usb)
+        fl_cam.addRow("成品摄像头 1 (USB):", self.cmb_brew1_usb)
+        fl_cam.addRow("成品摄像头 2 (USB):", self.cmb_brew2_usb)
+        fl_cam.addRow("全局场景摄像头 (USB):", self.cmb_overview_usb)
+        fl_cam.addRow("RM65 腕部 (D405 SN):", self.cmb_rm65_sn)
+        fl_cam.addRow("RM75 腕部 (D405 SN):", self.cmb_rm75_sn)
         exp_h = QHBoxLayout()
         exp_h.addWidget(self.chk_lock_exp)
         exp_h.addWidget(self.spn_exp_val)
@@ -949,7 +970,7 @@ class ControlWindow(QMainWindow):
         self._set_pill_style(self.lbl_arm2_status, a2.is_connected)
 
         cam_ok = sum(1 for r in CameraRole if self.cam_mgr.get_status(r)[0])
-        self.lbl_cam_status.setText(f"● D405: {cam_ok}/3 在线")
+        self.lbl_cam_status.setText(f"● 相机: {cam_ok}/{len(CameraRole)} 在线")
 
         # 仅在「路径示教与绑定」页签时非阻塞读取关节角，绝不卡死 Qt 主线程
         if self.tabs.currentIndex() == 1:
@@ -1040,8 +1061,8 @@ class ControlWindow(QMainWindow):
 
     def _on_manual_wrist_snapshot(self) -> None:
         ts = time.strftime("%Y%m%d_%H%M%S")
-        path = self.config_mgr.captures_dir / f"wrist_manual_{ts}.png"
-        ok, msg, _ = self.cam_mgr.capture_image(CameraRole.WRIST, path)
+        path = self.config_mgr.captures_dir / f"wrist_rm65_manual_{ts}.png"
+        ok, msg, _ = self.cam_mgr.capture_image(CameraRole.WRIST_RM65, path)
         self._append_log(msg)
         if not ok:
             QMessageBox.warning(self, "拍照失败", msg)
@@ -1413,21 +1434,38 @@ class ControlWindow(QMainWindow):
         self.spn_arm_speed.setValue(cfg.arm.default_speed)
         self.chk_arm_mock.setChecked(cfg.arm.mock_mode)
 
-        self.cmb_raw_sn.setEditText(cfg.camera.raw_serial)
-        self.cmb_wrist_sn.setEditText(cfg.camera.wrist_serial)
-        self.cmb_brew_sn.setEditText(cfg.camera.brew_serial)
+        self.cmb_raw_usb.setEditText(cfg.camera.raw_usb)
+        self.cmb_brew1_usb.setEditText(cfg.camera.brew1_usb)
+        self.cmb_brew2_usb.setEditText(cfg.camera.brew2_usb)
+        self.cmb_overview_usb.setEditText(cfg.camera.overview_usb)
+        self.cmb_rm65_sn.setEditText(cfg.camera.wrist_rm65_serial)
+        self.cmb_rm75_sn.setEditText(cfg.camera.wrist_rm75_serial)
         self.chk_lock_exp.setChecked(cfg.camera.lock_exposure)
         self.spn_exp_val.setValue(cfg.camera.exposure_value)
         self.chk_lock_wb.setChecked(cfg.camera.lock_white_balance)
         self.spn_wb_val.setValue(cfg.camera.white_balance_value)
         self.chk_cam_mock.setChecked(cfg.camera.mock_mode)
 
+    def _on_scan_usb(self) -> None:
+        devs = list_connected_usb_cameras()
+        if not devs:
+            QMessageBox.information(self, "扫描 USB 摄像头", "未检测到可用的普通 USB 摄像头（已自动排除 D405 节点）。")
+            return
+        for cmb in (self.cmb_raw_usb, self.cmb_brew1_usb, self.cmb_brew2_usb, self.cmb_overview_usb):
+            cur = cmb.currentText()
+            cmb.clear()
+            for d in devs:
+                cmb.addItem(d["device"])
+            cmb.setEditText(cur)
+        info = "\n".join(f"- {d['device']} ({d['name']})" for d in devs)
+        QMessageBox.information(self, "扫描 USB 摄像头成功", f"检测到 {len(devs)} 台 USB 摄像头：\n{info}")
+
     def _on_scan_d405(self) -> None:
         devs = list_connected_d405_devices()
         if not devs:
             QMessageBox.information(self, "扫描 D405", "未检测到已接入的 RealSense D405 设备。")
             return
-        for cmb in (self.cmb_raw_sn, self.cmb_wrist_sn, self.cmb_brew_sn):
+        for cmb in (self.cmb_rm65_sn, self.cmb_rm75_sn):
             cur = cmb.currentText()
             cmb.clear()
             for d in devs:
@@ -1461,9 +1499,12 @@ class ControlWindow(QMainWindow):
         cfg.arm.default_speed = int(self.spn_arm_speed.value())
         cfg.arm.mock_mode = self.chk_arm_mock.isChecked()
 
-        cfg.camera.raw_serial = self.cmb_raw_sn.currentText().strip()
-        cfg.camera.wrist_serial = self.cmb_wrist_sn.currentText().strip()
-        cfg.camera.brew_serial = self.cmb_brew_sn.currentText().strip()
+        cfg.camera.raw_usb = self.cmb_raw_usb.currentText().strip()
+        cfg.camera.brew1_usb = self.cmb_brew1_usb.currentText().strip()
+        cfg.camera.brew2_usb = self.cmb_brew2_usb.currentText().strip()
+        cfg.camera.overview_usb = self.cmb_overview_usb.currentText().strip()
+        cfg.camera.wrist_rm65_serial = self.cmb_rm65_sn.currentText().strip()
+        cfg.camera.wrist_rm75_serial = self.cmb_rm75_sn.currentText().strip()
         cfg.camera.lock_exposure = self.chk_lock_exp.isChecked()
         cfg.camera.exposure_value = int(self.spn_exp_val.value())
         cfg.camera.lock_white_balance = self.chk_lock_wb.isChecked()
@@ -1479,7 +1520,7 @@ class ControlWindow(QMainWindow):
         self.controller.records_updated.emit()
 
         self._append_log("✓ 已保存并应用全部系统配置。")
-        QMessageBox.information(self, "配置已保存", "规则、计时、AI、双臂与 3 路 D405 摄像头配置已保存并生效。")
+        QMessageBox.information(self, "配置已保存", "规则、计时、AI、双臂与 6 路摄像头（4 USB + 2 D405）配置已保存并生效。")
 
     def closeEvent(self, event) -> None:
         self._ui_timer.stop()

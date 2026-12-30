@@ -22,18 +22,28 @@ class ArmId(str, Enum):
 
 
 class CameraRole(str, Enum):
-    RAW = "raw"          # 原料摄像头 (01台 拍原茶)
-    WRIST = "wrist"      # 腕部识码相机 (装在1号臂，不做运动学绑定)
-    BREW = "brew"        # 成品摄像头 (04台 拍泡好的茶)
+    RAW = "raw"                # 原料摄像头 (USB · 拍原茶)
+    BREW1 = "brew1"            # 成品摄像头 1 (USB · 拍泡好茶主视角)
+    BREW2 = "brew2"            # 成品摄像头 2 (USB · 拍泡好茶副视角)
+    WRIST_RM65 = "wrist_rm65"  # RM65 腕部识码相机 (D405)
+    WRIST_RM75 = "wrist_rm75"  # RM75 腕部监控相机 (D405)
+    OVERVIEW = "overview"      # 全局场景摄像头 (USB)
 
     @property
     def display_name(self) -> str:
         mapping = {
-            CameraRole.RAW: "原料摄像头 (原茶)",
-            CameraRole.WRIST: "腕部识码相机 (预览/扫码)",
-            CameraRole.BREW: "成品摄像头 (泡好茶)",
+            CameraRole.RAW: "原料摄像头 (USB)",
+            CameraRole.BREW1: "成品摄像头 1 (USB)",
+            CameraRole.BREW2: "成品摄像头 2 (USB)",
+            CameraRole.WRIST_RM65: "RM65 腕部 (D405·识码)",
+            CameraRole.WRIST_RM75: "RM75 腕部 (D405)",
+            CameraRole.OVERVIEW: "全局场景 (USB)",
         }
         return mapping[self]
+
+    @property
+    def is_d405(self) -> bool:
+        return self in (CameraRole.WRIST_RM65, CameraRole.WRIST_RM75)
 
 
 class TrajectoryMode(str, Enum):
@@ -209,7 +219,8 @@ class TeaSampleRecord:
     status: str = "待检测"
     scanned_code: str = ""              # 腕部相机识别到的二维码/条码
     raw_image_path: str = ""            # 干茶原图路径
-    brew_image_path: str = ""           # 泡好茶原图路径
+    brew_image_path: str = ""           # 泡好茶原图路径 (成品摄像头1)
+    brew2_image_path: str = ""          # 泡好茶副视角原图路径 (成品摄像头2)
     water_wait_target_s: int = 120      # 设定取水等待时长 (秒)
     water_wait_actual_s: float = 0.0    # 实际取水耗时 (秒)
     steep_target_s: int = 180           # 设定静泡时长 (秒)

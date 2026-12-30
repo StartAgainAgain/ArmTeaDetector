@@ -14,9 +14,12 @@
     "mock_mode": false
   },
   "camera": {
-    "raw_serial": "262622271744",
-    "wrist_serial": "409122272833",
-    "brew_serial": "352122274011",
+    "raw_usb": "/dev/video6",
+    "brew1_usb": "/dev/video18",
+    "brew2_usb": "/dev/video20",
+    "overview_usb": "/dev/video22",
+    "wrist_rm65_serial": "352122274011",
+    "wrist_rm75_serial": "262622271744",
     "width": 640,
     "height": 480,
     "fps": 15,

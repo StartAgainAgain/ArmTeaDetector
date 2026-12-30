@@ -134,7 +134,7 @@ class DisplayWindow(QMainWindow):
         lg_l.setSpacing(8)
 
         lg_hdr = QHBoxLayout()
-        t_live = QLabel("三路工位实时视频监控（D405）")
+        t_live = QLabel("六路工位实时视频监控（4 USB + 2 D405）")
         t_live.setObjectName("cardTitle")
         self.lbl_live_stage = QLabel("当前状态：就绪")
         self.lbl_live_stage.setStyleSheet("color:#fbbf24; font-size:13px; font-weight:700;")
@@ -144,39 +144,43 @@ class DisplayWindow(QMainWindow):
         lg_l.addLayout(lg_hdr)
 
         cam_grid = QGridLayout()
-        cam_grid.setSpacing(8)
+        cam_grid.setSpacing(6)
 
         def _make_cam_box(role: CameraRole) -> QFrame:
             box = QFrame()
             box.setStyleSheet("background:#09111f; border:1px solid #1e293b; border-radius:8px;")
             bl = QVBoxLayout(box)
-            bl.setContentsMargins(8, 6, 8, 8)
-            bl.setSpacing(4)
+            bl.setContentsMargins(6, 5, 6, 6)
+            bl.setSpacing(3)
             bh = QHBoxLayout()
             lbl_t = QLabel(f"● {role.display_name}")
-            lbl_t.setStyleSheet("color:#94a3b8; font-size:12px; font-weight:700; border:none;")
+            lbl_t.setStyleSheet("color:#94a3b8; font-size:11px; font-weight:700; border:none;")
             bh.addWidget(lbl_t)
             bh.addStretch()
-            if role == CameraRole.WRIST:
+            if role == CameraRole.WRIST_RM65:
                 self.lbl_wrist_code = QLabel("未识码")
                 self.lbl_wrist_code.setStyleSheet(
-                    "background:#064e3b; color:#6ee7b7; border-radius:4px; padding:2px 8px; font-size:11px; font-weight:700; border:none;"
+                    "background:#064e3b; color:#6ee7b7; border-radius:4px; padding:1px 6px; font-size:10px; font-weight:700; border:none;"
                 )
                 bh.addWidget(self.lbl_wrist_code)
             img = QLabel("等待视频流...")
             img.setAlignment(Qt.AlignCenter)
-            img.setMinimumSize(220, 130)
+            img.setMinimumSize(180, 105)
             img.setStyleSheet("background:#020617; color:#64748b; border-radius:6px; border:none;")
             bl.addLayout(bh)
             bl.addWidget(img, 1)
             self._live_labels[role] = img
             return box
 
-        cam_grid.addWidget(_make_cam_box(CameraRole.RAW), 0, 0)
-        cam_grid.addWidget(_make_cam_box(CameraRole.BREW), 0, 1)
-        cam_grid.addWidget(_make_cam_box(CameraRole.WRIST), 1, 0, 1, 2)
-        cam_grid.setRowStretch(0, 1)
-        cam_grid.setRowStretch(1, 1)
+        # 2 列 × 3 行整洁网格：全局/原料、RM65/RM75腕部、成品1/成品2
+        cam_grid.addWidget(_make_cam_box(CameraRole.OVERVIEW), 0, 0)
+        cam_grid.addWidget(_make_cam_box(CameraRole.RAW), 0, 1)
+        cam_grid.addWidget(_make_cam_box(CameraRole.WRIST_RM65), 1, 0)
+        cam_grid.addWidget(_make_cam_box(CameraRole.WRIST_RM75), 1, 1)
+        cam_grid.addWidget(_make_cam_box(CameraRole.BREW1), 2, 0)
+        cam_grid.addWidget(_make_cam_box(CameraRole.BREW2), 2, 1)
+        for r_i in range(3):
+            cam_grid.setRowStretch(r_i, 1)
         cam_grid.setColumnStretch(0, 1)
         cam_grid.setColumnStretch(1, 1)
         lg_l.addLayout(cam_grid, 1)
@@ -327,7 +331,7 @@ class DisplayWindow(QMainWindow):
             frame = self.cam_mgr.get_frame(role)
             if frame is None:
                 continue
-            if role == CameraRole.WRIST:
+            if role == CameraRole.WRIST_RM65:
                 dets, frame = self.scanner.scan(frame, draw=True)
                 if dets and dets[0].data != self._last_wrist_code:
                     self._last_wrist_code = dets[0].data

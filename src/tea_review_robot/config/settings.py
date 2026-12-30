@@ -29,9 +29,14 @@ class ArmConfig:
 
 @dataclass
 class CameraConfig:
-    raw_serial: str = ""             # 原料摄像头 D405 序列号
-    wrist_serial: str = ""           # 腕部识码摄像头 D405 序列号
-    brew_serial: str = ""            # 成品摄像头 D405 序列号
+    # 4 路 USB 摄像头设备路径或索引 (如 "/dev/video0" 或 "0")
+    raw_usb: str = ""                # 原料摄像头 (USB)
+    brew1_usb: str = ""              # 成品摄像头 1 (USB)
+    brew2_usb: str = ""              # 成品摄像头 2 (USB)
+    overview_usb: str = ""           # 全局场景摄像头 (USB)
+    # 2 路 RealSense D405 摄像头序列号
+    wrist_rm65_serial: str = ""      # RM65 臂腕部 D405 序列号
+    wrist_rm75_serial: str = ""      # RM75 臂腕部 D405 序列号
     width: int = 640
     height: int = 480
     fps: int = 15

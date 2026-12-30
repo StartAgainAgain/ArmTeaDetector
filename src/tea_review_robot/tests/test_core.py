@@ -65,7 +65,7 @@ class TestTeaReviewRobot(unittest.TestCase):
         )
         # 等待 Mock 摄像头出第一帧
         for _ in range(20):
-            if self.cam_mgr.get_frame(CameraRole.RAW) is not None and self.cam_mgr.get_frame(CameraRole.BREW) is not None:
+            if self.cam_mgr.get_frame(CameraRole.RAW) is not None and self.cam_mgr.get_frame(CameraRole.BREW1) is not None:
                 break
             time.sleep(0.05)
 
@@ -119,7 +119,7 @@ class TestTeaReviewRobot(unittest.TestCase):
         self.cam_mgr.set_sample_hint("R")
         time.sleep(0.15)
         raw_r = self.cam_mgr.get_frame(CameraRole.RAW)
-        brew_r = self.cam_mgr.get_frame(CameraRole.BREW)
+        brew_r = self.cam_mgr.get_frame(CameraRole.BREW1)
         dry_r = analyze_dry_tea(raw_r)
         soup_r = analyze_tea_soup(brew_r)
         self.assertTrue(dry_r.quality_valid and dry_r.particle_count > 10)
@@ -127,7 +127,7 @@ class TestTeaReviewRobot(unittest.TestCase):
 
         self.cam_mgr.set_sample_hint("B")
         time.sleep(0.15)
-        brew_b = self.cam_mgr.get_frame(CameraRole.BREW)
+        brew_b = self.cam_mgr.get_frame(CameraRole.BREW1)
         soup_b = analyze_tea_soup(brew_b, reference_soup=soup_r)
         self.assertTrue(soup_b.quality_valid)
         self.assertIsNotNone(soup_b.delta_e)

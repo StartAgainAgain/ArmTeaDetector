@@ -415,7 +415,7 @@ class WorkflowController(QObject):
             if not ok:
                 raise RuntimeError(msg)
 
-            wrist_frame = self.cam_mgr.get_frame(CameraRole.WRIST)
+            wrist_frame = self.cam_mgr.get_frame(CameraRole.WRIST_RM65)
             if wrist_frame is not None:
                 dets, _ = self.scanner.scan(wrist_frame, draw=False)
                 if dets:
@@ -542,26 +542,35 @@ class WorkflowController(QObject):
         if rec is None:
             return
         ts = time.strftime("%Y%m%d_%H%M%S")
-        brew_path = self.config_mgr.captures_dir / f"r{self.round_no}_{rec.sample_id}_brew_{ts}.png"
-        ok, msg, frame = self.cam_mgr.capture_image(CameraRole.BREW, brew_path)
-        if not ok or frame is None:
-            self.error_occurred.emit(msg)
+        brew1_path = self.config_mgr.captures_dir / f"r{self.round_no}_{rec.sample_id}_brew1_{ts}.png"
+        brew2_path = self.config_mgr.captures_dir / f"r{self.round_no}_{rec.sample_id}_brew2_{ts}.png"
+
+        ok1, msg1, frame1 = self.cam_mgr.capture_image(CameraRole.BREW1, brew1_path)
+        ok2, msg2, frame2 = self.cam_mgr.capture_image(CameraRole.BREW2, brew2_path)
+        if not ok1 and not ok2:
+            self.error_occurred.emit(f"两路成品摄像头均无可用画面：{msg1} / {msg2}")
             return
+
+        primary_frame = frame1 if ok1 and frame1 is not None else frame2
+        primary_path = str(brew1_path) if ok1 else str(brew2_path)
+        rec.brew_image_path = primary_path
+        rec.brew2_image_path = str(brew2_path) if ok2 else ""
 
         ref_rec = self.get_reference_record()
         ref_soup = None if (rec.is_reference or ref_rec is None) else ref_rec.soup_features
         ann_path = self.config_mgr.captures_dir / f"r{self.round_no}_{rec.sample_id}_brew_ann_{ts}.png"
-        soup_feat = analyze_tea_soup(frame, annotated_save_path=ann_path, reference_soup=ref_soup)
+        soup_feat = analyze_tea_soup(primary_frame, annotated_save_path=ann_path, reference_soup=ref_soup)
 
-        rec.brew_image_path = str(brew_path)
         rec.soup_features = soup_feat
         rec.timestamps["brew_captured"] = time.time()
 
         de_txt = f"ΔE*ab={soup_feat.delta_e:.2f}" if soup_feat.delta_e is not None else "基准"
+        cam_note = "双成品镜头已同步归档" if (ok1 and ok2) else ("成品1已归档" if ok1 else "成品2已归档")
         self._log(
-            f"[{rec.sample_id}] 成品茶拍摄完成：Lab({soup_feat.lab_l:.1f}, {soup_feat.lab_a:.1f}, {soup_feat.lab_b:.1f}) | {de_txt}"
+            f"[{rec.sample_id}] 成品茶拍摄完成（{cam_note}）："
+            f"Lab({soup_feat.lab_l:.1f}, {soup_feat.lab_a:.1f}, {soup_feat.lab_b:.1f}) | {de_txt}"
         )
-        self.brew_image_updated.emit(str(brew_path), soup_feat.annotated_image_path)
+        self.brew_image_updated.emit(primary_path, soup_feat.annotated_image_path)
         self._set_stage(WorkflowStage.CONFIRM_BREW_IMAGE)
 
     def answer_retake_brew(self, retake: bool) -> None:
