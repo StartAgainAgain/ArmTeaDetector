@@ -123,6 +123,8 @@ class ControlWindow(QMainWindow):
         self.lbl_arm2_status.setObjectName("statusPillOff")
         self.lbl_cam_status = QLabel("● D405: 0/3")
         self.lbl_cam_status.setObjectName("statusPillInfo")
+        self.lbl_wrist_code = QLabel("识码: --")
+        self.lbl_wrist_code.setObjectName("statusPillInfo")
 
         btn_connect = QPushButton("连接双臂")
         btn_connect.setObjectName("btnSuccess")
@@ -136,6 +138,10 @@ class ControlWindow(QMainWindow):
         btn_clear_err.setObjectName("btnGhost")
         btn_clear_err.clicked.connect(self._on_clear_errors)
 
+        btn_wrist_snap = QPushButton("腕部拍照")
+        btn_wrist_snap.setObjectName("btnGhost")
+        btn_wrist_snap.clicked.connect(self._on_manual_wrist_snapshot)
+
         btn_show_disp = QPushButton("大屏窗口")
         btn_show_disp.setObjectName("btnGhost")
         btn_show_disp.clicked.connect(self._on_show_display_window)
@@ -148,28 +154,22 @@ class ControlWindow(QMainWindow):
         nav_l.addWidget(self.lbl_arm1_status)
         nav_l.addWidget(self.lbl_arm2_status)
         nav_l.addWidget(self.lbl_cam_status)
+        nav_l.addWidget(self.lbl_wrist_code)
         nav_l.addStretch()
         nav_l.addWidget(btn_connect)
         nav_l.addWidget(btn_home)
         nav_l.addWidget(btn_clear_err)
+        nav_l.addWidget(btn_wrist_snap)
         nav_l.addWidget(btn_show_disp)
         nav_l.addWidget(btn_estop)
         root.addWidget(nav)
 
-        # ---- 2. 主体左右分栏 ----
-        splitter = QSplitter(Qt.Horizontal)
-
+        # ---- 2. 主工作区（3路视频已迁至智慧屏，控制端全宽舒展显示） ----
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_workflow_tab(), "流程控制")
         self.tabs.addTab(self._build_trajectory_tab(), "路径示教与绑定")
         self.tabs.addTab(self._build_settings_tab(), "规则与系统配置")
-
-        cam_panel = self._build_camera_preview_panel()
-        splitter.addWidget(self.tabs)
-        splitter.addWidget(cam_panel)
-        splitter.setStretchFactor(0, 7)
-        splitter.setStretchFactor(1, 3)
-        root.addWidget(splitter, 1)
+        root.addWidget(self.tabs, 1)
 
     # ------------------------------------------------------------------
     # Tab 1: 流程控制（分步引导卡片，零按钮堆砌）
@@ -967,19 +967,6 @@ class ControlWindow(QMainWindow):
             else:
                 self.lbl_cont_stats.setText("未录制（录制中点击上方「夹紧/松开/执行开合度」会自动写入轨迹）")
 
-        for role, lbl in self.preview_labels.items():
-            frame = self.cam_mgr.get_frame(role)
-            if frame is None:
-                continue
-            if role == CameraRole.WRIST:
-                dets, frame = self.scanner.scan(frame, draw=True)
-                if dets and dets[0].data != self._last_wrist_code:
-                    self._last_wrist_code = dets[0].data
-                    self.lbl_wrist_code.setText(f"码: {self._last_wrist_code}")
-            pix = bgr_to_qpixmap(frame, lbl.width() - 4, lbl.height() - 4)
-            if not pix.isNull():
-                lbl.setPixmap(pix)
-
     # ==================================================================
     # 按钮事件处理
     # ==================================================================
@@ -1488,6 +1475,8 @@ class ControlWindow(QMainWindow):
         if arm_changed:
             self.arm_mgr.reconfigure(cfg.arm)
         self.cam_mgr.reconfigure(cfg.camera)
+        # 通知大屏立即按最新勾选的检测规则刷新对照表列
+        self.controller.records_updated.emit()
 
         self._append_log("✓ 已保存并应用全部系统配置。")
         QMessageBox.information(self, "配置已保存", "规则、计时、AI、双臂与 3 路 D405 摄像头配置已保存并生效。")

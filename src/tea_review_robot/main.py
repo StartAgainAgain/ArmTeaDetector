@@ -43,7 +43,7 @@ def run_app() -> int:
     connect_results = arm_mgr.connect_all()
 
     # 创建双窗口：显示 UI + 控制 UI
-    display_win = DisplayWindow(controller=controller, cam_mgr=cam_mgr)
+    display_win = DisplayWindow(controller=controller, cam_mgr=cam_mgr, scanner=scanner)
     control_win = ControlWindow(
         config_mgr=config_mgr,
         arm_mgr=arm_mgr,

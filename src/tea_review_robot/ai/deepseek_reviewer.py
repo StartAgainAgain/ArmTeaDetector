@@ -100,14 +100,16 @@ class DeepSeekReviewer:
 
         if dry:
             lines.append(
-                f"- 干茶视觉特征：颗粒数 {dry.particle_count}，疑似碎片面积占比 {dry.fragment_ratio_pct:.2f}%，"
-                f"平均圆整度 {dry.avg_roundness:.2f}，干茶 Lab={dry.mean_lab}"
+                f"- 干茶视觉特征：颗粒数 {dry.particle_count}，形状 {dry.shape_desc or dry.avg_roundness}，"
+                f"色泽 {dry.color_desc or dry.mean_lab}，疑似碎片面积占比 {dry.fragment_ratio_pct:.2f}%，"
+                f"净度 {dry.cleanliness_desc or f'{dry.cleanliness_pct:.0f}%'}"
             )
         if soup:
             de_str = f"{soup.delta_e:.2f}" if soup.delta_e is not None else "基准(无差值)"
             lines.append(
-                f"- 茶汤视觉特征：CIE L*={soup.lab_l:.2f}, a*={soup.lab_a:.2f}, b*={soup.lab_b:.2f}，"
-                f"相对色差 ΔE*ab={de_str}，偏色方向：{soup.color_shift_desc}，有效汤面占比={soup.valid_roi_ratio:.2f}"
+                f"- 茶汤与叶底视觉特征：CIE L*={soup.lab_l:.2f}, a*={soup.lab_a:.2f}, b*={soup.lab_b:.2f}，"
+                f"相对色差 ΔE*ab={de_str}，偏色方向：{soup.color_shift_desc}，"
+                f"叶底辅助观察：{soup.leaf_base_desc or '待人工'}"
             )
 
         if ref_record and not record.is_reference:

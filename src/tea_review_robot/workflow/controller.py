@@ -214,6 +214,48 @@ class WorkflowController(QObject):
         self.sample_changed.emit(self.current_sample_id)
         self._set_stage(WorkflowStage.IDLE)
 
+    def save_manual_review(
+        self,
+        sample_id: str,
+        aroma: str,
+        taste: str,
+        disposition: str,
+        comment: str,
+    ) -> Tuple[bool, str]:
+        """保存评茶员人工复核意见（状态变为已评审）并立即同步至大屏与本地档案。"""
+        rec = self.records.get(sample_id)
+        if rec is None:
+            return False, f"未找到茶样 {sample_id}"
+        rec.manual_reviewed = True
+        rec.manual_aroma = aroma.strip()
+        rec.manual_taste = taste.strip()
+        rec.manual_disposition = "" if disposition == "沿用AI建议" else disposition.strip()
+        rec.manual_comment = comment.strip()
+        rec.timestamps["manual_reviewed"] = time.time()
+        self._save_round_snapshot()
+        self._log(
+            f"[{sample_id}] 人工评审已保存（已评审"
+            + (f" · {rec.manual_disposition}" if rec.manual_disposition else "")
+            + "）"
+        )
+        self.records_updated.emit()
+        return True, f"已保存茶样 [{sample_id}] 的人工评审意见"
+
+    def clear_manual_review(self, sample_id: str) -> Tuple[bool, str]:
+        """清除人工评审记录，恢复为「待评审」。"""
+        rec = self.records.get(sample_id)
+        if rec is None:
+            return False, f"未找到茶样 {sample_id}"
+        rec.manual_reviewed = False
+        rec.manual_aroma = ""
+        rec.manual_taste = ""
+        rec.manual_disposition = ""
+        rec.manual_comment = ""
+        self._save_round_snapshot()
+        self._log(f"[{sample_id}] 已清除人工评审，恢复为「待评审」")
+        self.records_updated.emit()
+        return True, f"已恢复茶样 [{sample_id}] 为待评审"
+
     def _save_round_snapshot(self) -> None:
         ts = time.strftime("%Y%m%d_%H%M%S")
         out_path = self.config_mgr.records_dir / f"round_{self.round_no}_{ts}.json"

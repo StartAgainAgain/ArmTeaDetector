@@ -142,6 +142,10 @@ class DryTeaFeatures:
     particle_count: int = 0             # 识别颗粒数
     avg_roundness: float = 0.0          # 平均圆整度 (0~1)
     mean_lab: List[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])
+    shape_desc: str = ""                # 形状简评 (如 紧结圆整 / 尚匀)
+    color_desc: str = ""                # 干茶色泽简评 (如 墨绿 / 灰绿)
+    cleanliness_pct: float = 100.0      # 净度估算 (%)
+    cleanliness_desc: str = ""          # 净度简评 (如 洁净 / 含杂)
     quality_valid: bool = True
     annotated_image_path: str = ""
     summary: str = ""
@@ -156,13 +160,15 @@ class DryTeaFeatures:
 
 @dataclass
 class TeaSoupFeatures:
-    """茶汤颜色分析指标。"""
+    """茶汤颜色与叶底辅助分析指标。"""
     lab_l: float = 0.0
     lab_a: float = 0.0
     lab_b: float = 0.0
     delta_e: Optional[float] = None     # 与同轮参照样 R 的相对色差 ΔE*ab
     color_shift_desc: str = ""          # 明暗/偏色方向描述
     valid_roi_ratio: float = 1.0        # 有效汤面占比
+    leaf_ratio_pct: float = 0.0         # 杯内可见叶底面积占比 (%)
+    leaf_base_desc: str = ""            # 叶底视觉辅助简评
     quality_valid: bool = True
     annotated_image_path: str = ""
 
@@ -182,6 +188,7 @@ class AIReviewResult:
     summary: str = ""                   # 简短结论
     detailed_report: str = ""           # 详细标准术语评语
     flags: List[str] = field(default_factory=list)
+    item_notes: Dict[str, str] = field(default_factory=dict)  # 各勾选审评项的简明对照文本
     created_at: float = field(default_factory=time.time)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -212,6 +219,12 @@ class TeaSampleRecord:
     dry_features: Optional[DryTeaFeatures] = None
     soup_features: Optional[TeaSoupFeatures] = None
     ai_review: Optional[AIReviewResult] = None
+    # 人工感官复核意见（独立可选：点击「待评审/已评审」弹窗填写或查看）
+    manual_reviewed: bool = False
+    manual_aroma: str = ""
+    manual_taste: str = ""
+    manual_disposition: str = ""
+    manual_comment: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)

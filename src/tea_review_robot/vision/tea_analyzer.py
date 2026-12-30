@@ -61,6 +61,7 @@ def analyze_dry_tea(
 
     total_tea_area = float(np.sum(areas))
     frag_area = 0.0
+    impurity_area = 0.0
     roundness_list = []
 
     for c, area in zip(valid_contours, areas):
@@ -72,10 +73,29 @@ def analyze_dry_tea(
             cv2.drawContours(annotated, [shifted], -1, (46, 204, 113), 1)  # 绿色标注正常颗粒
             perim = cv2.arcLength(c, True)
             if perim > 1e-3:
-                roundness_list.append(min(1.0, 4.0 * math.pi * area / (perim * perim)))
+                rnd = min(1.0, 4.0 * math.pi * area / (perim * perim))
+                roundness_list.append(rnd)
+                # 极细长异形轮廓（疑似茶梗/杂质）计入净度扣减
+                if rnd < 0.25:
+                    impurity_area += area
 
     fragment_ratio_pct = round((frag_area / total_tea_area) * 100.0, 2) if total_tea_area > 0 else 0.0
     avg_roundness = round(float(np.mean(roundness_list)), 3) if roundness_list else 0.0
+    cleanliness_pct = round(max(0.0, 100.0 - (impurity_area / total_tea_area) * 100.0), 1) if total_tea_area > 0 else 100.0
+
+    if avg_roundness >= 0.72:
+        shape_desc = f"紧结({avg_roundness:.2f})"
+    elif avg_roundness >= 0.50:
+        shape_desc = f"尚圆({avg_roundness:.2f})"
+    else:
+        shape_desc = f"略松({avg_roundness:.2f})"
+
+    if cleanliness_pct >= 98.0:
+        cleanliness_desc = f"洁净({cleanliness_pct:.0f}%)"
+    elif cleanliness_pct >= 94.0:
+        cleanliness_desc = f"尚净({cleanliness_pct:.0f}%)"
+    else:
+        cleanliness_desc = f"含杂({cleanliness_pct:.0f}%)"
 
     # 计算干茶区域平均 CIE Lab
     lab_roi = cv2.cvtColor(roi, cv2.COLOR_BGR2LAB)
@@ -87,12 +107,19 @@ def analyze_dry_tea(
             float(np.mean(tea_pixels[:, 2])),
         )
         mean_lab = [round(l_m, 2), round(a_m, 2), round(b_m, 2)]
+        if a_m < -2.0 and l_m < 45.0:
+            color_desc = f"墨绿(L{l_m:.0f})"
+        elif a_m < 0.0:
+            color_desc = f"灰绿(L{l_m:.0f})"
+        else:
+            color_desc = f"黄绿(L{l_m:.0f})"
     else:
         mean_lab = [0.0, 0.0, 0.0]
+        color_desc = "--"
 
     summary = (
-        f"检出颗粒 {len(valid_contours)} 粒，疑似碎片面积占比 {fragment_ratio_pct:.2f}%，"
-        f"平均圆整度 {avg_roundness:.2f}，干茶色泽 Lab({mean_lab[0]:.1f}, {mean_lab[1]:.1f}, {mean_lab[2]:.1f})"
+        f"检出颗粒 {len(valid_contours)} 粒，疑似碎片占比 {fragment_ratio_pct:.2f}%，"
+        f"形状 {shape_desc}，色泽 {color_desc}，净度 {cleanliness_desc}"
     )
     cv2.putText(
         annotated,
@@ -116,6 +143,10 @@ def analyze_dry_tea(
         particle_count=len(valid_contours),
         avg_roundness=avg_roundness,
         mean_lab=mean_lab,
+        shape_desc=shape_desc,
+        color_desc=color_desc,
+        cleanliness_pct=cleanliness_pct,
+        cleanliness_desc=cleanliness_desc,
         quality_valid=True,
         annotated_image_path=saved_path,
         summary=summary,
@@ -144,8 +175,23 @@ def analyze_tea_soup(
     b_ch = lab_img[:, :, 2]
 
     # 屏蔽高光反光 (L > 245) 与深色叶片 (L < 95)
+    leaf_mask = (circle_mask > 0) & (l_ch <= 115)
     valid_mask = (circle_mask > 0) & (l_ch < 245) & (l_ch > 95) & (b_ch > 120)
     total_roi_px = int(np.count_nonzero(circle_mask))
+    leaf_px = int(np.count_nonzero(leaf_mask))
+    leaf_ratio_pct = round((leaf_px / max(1, total_roi_px)) * 100.0, 1)
+    if leaf_px > 20:
+        leaf_pix = lab_img[leaf_mask]
+        ll_c, la_c, _ = _cv_lab_to_cie_lab(
+            float(np.median(leaf_pix[:, 0])),
+            float(np.median(leaf_pix[:, 1])),
+            float(np.median(leaf_pix[:, 2])),
+        )
+        tone = "嫩绿" if (la_c < -2.0 and ll_c >= 30.0) else ("黄绿" if ll_c >= 25.0 else "尚匀")
+        leaf_base_desc = f"{tone}({leaf_ratio_pct:.0f}%)"
+    else:
+        leaf_base_desc = "沉底/待人工"
+
     valid_px = int(np.count_nonzero(valid_mask))
     valid_ratio = round(valid_px / max(1, total_roi_px), 3)
 
@@ -209,6 +255,8 @@ def analyze_tea_soup(
         delta_e=delta_e,
         color_shift_desc=shift_desc,
         valid_roi_ratio=valid_ratio,
+        leaf_ratio_pct=leaf_ratio_pct,
+        leaf_base_desc=leaf_base_desc,
         quality_valid=valid_ratio >= 0.15,
         annotated_image_path=saved_path,
     )
