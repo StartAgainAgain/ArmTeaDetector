@@ -144,6 +144,24 @@ class TrajectoryManager:
             self.save()
         return True, f"已重命名「{old_name}」->「{new_name}」"
 
+    def update_trajectory_arm_speed(self, name: str, new_speed: int) -> Tuple[bool, str]:
+        """批量更新已保存轨迹中所有关节路点 (JOINT_MOVE) 的机械臂运动速度百分比 (1~100)。"""
+        spd = max(1, min(100, int(new_speed)))
+        with self._lock:
+            traj = self.trajectories.get(name)
+            if traj is None:
+                return False, f"轨迹「{name}」不存在"
+            updated = 0
+            for step in traj.steps:
+                if step.step_type == StepType.JOINT_MOVE.value:
+                    step.speed = spd
+                    updated += 1
+            if updated == 0:
+                return False, f"轨迹「{name}」不包含可调速的关节路点（连续采样轨迹请通过采样率控制）"
+            traj.updated_at = time.time()
+            self.save()
+        return True, f"已将轨迹「{name}」的 {updated} 个路点机械臂速度调整为 {spd}%"
+
     # ------------------------------------------------------------------
     # 初始位置快速设置
     # ------------------------------------------------------------------

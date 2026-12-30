@@ -546,10 +546,15 @@ class ControlWindow(QMainWindow):
         vw.setSpacing(8)
 
         wb1 = QHBoxLayout()
+        wb1.addWidget(QLabel("臂速%:"))
+        self.spn_wp_arm_speed = QSpinBox()
+        self.spn_wp_arm_speed.setRange(1, 100)
+        self.spn_wp_arm_speed.setValue(self.config_mgr.config.arm.default_speed)
+        wb1.addWidget(self.spn_wp_arm_speed)
         btn_wp_add = QPushButton("+ 记录路点(臂+夹爪)")
         btn_wp_add.setObjectName("btnSuccess")
         btn_wp_add.clicked.connect(self._on_wp_add_joint)
-        self.chk_wp_with_gripper = QCheckBox("含夹爪开合度")
+        self.chk_wp_with_gripper = QCheckBox("含夹爪")
         self.chk_wp_with_gripper.setChecked(True)
         btn_wp_gp_pos = QPushButton("+ 仅夹爪")
         btn_wp_gp_pos.setObjectName("btnSecondary")
@@ -637,6 +642,9 @@ class ControlWindow(QMainWindow):
         btn_test_traj = QPushButton("▶ 试运行选中轨迹")
         btn_test_traj.setObjectName("btnSuccess")
         btn_test_traj.clicked.connect(self._on_test_selected_traj)
+        btn_speed_traj = QPushButton("调整臂速")
+        btn_speed_traj.setObjectName("btnSecondary")
+        btn_speed_traj.clicked.connect(self._on_adjust_selected_traj_speed)
         btn_rename_traj = QPushButton("重命名")
         btn_rename_traj.setObjectName("btnSecondary")
         btn_rename_traj.clicked.connect(self._on_rename_selected_traj)
@@ -647,6 +655,7 @@ class ControlWindow(QMainWindow):
         btn_demo_traj.setObjectName("btnWarning")
         btn_demo_traj.clicked.connect(self._on_create_demo_trajs)
         l_btns.addWidget(btn_test_traj)
+        l_btns.addWidget(btn_speed_traj)
         l_btns.addWidget(btn_rename_traj)
         l_btns.addWidget(btn_del_traj)
         l_btns.addStretch()
@@ -1164,10 +1173,11 @@ class ControlWindow(QMainWindow):
                 g_pos = cur_pos
                 self.spn_gp_pos.setValue(cur_pos)
 
+        arm_spd = self.spn_wp_arm_speed.value()
         step = TrajectoryStep(
             step_type=StepType.JOINT_MOVE.value,
             joints=joints,
-            speed=self.config_mgr.config.arm.default_speed,
+            speed=arm_spd,
             note=f"路点{len(self._wp_steps) + 1}",
             gripper_pos=g_pos,
             gripper_speed=g_spd,
@@ -1176,9 +1186,9 @@ class ControlWindow(QMainWindow):
         self._wp_steps.append(step)
         j_str = str([round(j, 1) for j in joints])
         if g_pos is not None:
-            self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 路点: {j_str} | 夹爪:{g_pos} (速{g_spd}%,力{g_frc}%)")
+            self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 路点(臂速{arm_spd}%): {j_str} | 夹爪:{g_pos} (速{g_spd}%,力{g_frc}%)")
         else:
-            self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 路点: {j_str} (无夹爪动作)")
+            self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 路点(臂速{arm_spd}%): {j_str} (无夹爪动作)")
 
     def _on_wp_add_gripper(self, st: StepType) -> None:
         spd = self.spn_gp_speed.value()
@@ -1275,6 +1285,33 @@ class ControlWindow(QMainWindow):
                 self.controller.error_occurred.emit(msg)
 
         threading.Thread(target=_run, daemon=True).start()
+
+    def _on_adjust_selected_traj_speed(self) -> None:
+        name = self._selected_traj_name()
+        if not name:
+            QMessageBox.information(self, "调整臂速", "请先在列表中选中一条轨迹")
+            return
+        traj = self.traj_mgr.get_trajectory(name)
+        cur_spd = self.config_mgr.config.arm.default_speed
+        if traj:
+            for s in traj.steps:
+                if s.step_type == StepType.JOINT_MOVE.value and s.speed:
+                    cur_spd = int(s.speed)
+                    break
+        new_spd, ok = QInputDialog.getInt(
+            self,
+            "调整轨迹机械臂速度",
+            f"设置轨迹「{name}」所有路点的机械臂速度百分比（1~100%）：",
+            cur_spd,
+            1,
+            100,
+            1,
+        )
+        if ok:
+            res_ok, msg = self.traj_mgr.update_trajectory_arm_speed(name, new_spd)
+            self._append_log(msg)
+            if not res_ok:
+                QMessageBox.warning(self, "调整失败", msg)
 
     def _on_rename_selected_traj(self) -> None:
         old = self._selected_traj_name()
