@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QApplication
 
 from tea_review_robot.ai.deepseek_reviewer import DeepSeekReviewer
@@ -17,6 +18,10 @@ from tea_review_robot.workflow.controller import WorkflowController
 
 
 def run_app() -> int:
+    if hasattr(Qt, "AA_EnableHighDpiScaling"):
+        QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
+    if hasattr(Qt, "AA_UseHighDpiPixmaps"):
+        QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     app = QApplication(sys.argv)
     app.setApplicationName("珠茶智能辅助审评机器人系统")
 

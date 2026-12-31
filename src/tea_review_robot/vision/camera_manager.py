@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 import glob
+import sys
 import threading
 import time
 import cv2
@@ -34,8 +35,52 @@ def list_connected_d405_devices() -> List[Dict[str, str]]:
     return devices
 
 
+def _list_windows_usb_cameras() -> List[Dict[str, str]]:
+    """Windows 平台通过 DirectShow (pygrabber + CAP_DSHOW) 枚举普通 USB 摄像头并排除 RealSense 节点。"""
+    devices: List[Dict[str, str]] = []
+    dshow_names: List[str] = []
+    try:
+        from pygrabber.dshow_graph import FilterGraph  # type: ignore
+
+        graph = FilterGraph()
+        dshow_names = list(graph.get_input_devices() or [])
+    except Exception:
+        dshow_names = []
+
+    if dshow_names:
+        candidates = list(enumerate(dshow_names))
+    else:
+        candidates = [(idx, f"USB Camera #{idx}") for idx in range(16)]
+
+    consecutive_miss = 0
+    for idx, hw_name in candidates:
+        lower_name = (hw_name or "").lower()
+        if "realsense" in lower_name or "intel(r) realsense" in lower_name:
+            continue
+
+        cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
+        if not cap.isOpened():
+            cap.release()
+            consecutive_miss += 1
+            if not dshow_names and idx >= 4 and consecutive_miss >= 4:
+                break
+            continue
+        consecutive_miss = 0
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+        ok, frame = cap.read()
+        cap.release()
+        if ok and frame is not None and frame.size > 0:
+            devices.append({"device": str(idx), "name": hw_name or f"USB Camera #{idx}"})
+    return devices
+
+
 def list_connected_usb_cameras() -> List[Dict[str, str]]:
     """枚举当前接入工控机的普通 USB 摄像头（自动过滤 RealSense 节点与无效元数据节点）。"""
+    if sys.platform.startswith("win"):
+        return _list_windows_usb_cameras()
+
     devices: List[Dict[str, str]] = []
     video_nodes = sorted(
         glob.glob("/dev/video*"),
@@ -259,10 +304,25 @@ class SingleCameraWorker:
             self._status_msg = f"D405 打开失败: {exc}"
 
     def _run_usb_loop(self, dev_str: str) -> None:
+        is_win = sys.platform.startswith("win")
+        if is_win and dev_str.startswith("/dev/"):
+            self._connected = False
+            self._status_msg = f"USB 相机需在 Windows 重新扫描绑定 ({dev_str})"
+            return
+
         src = int(dev_str) if dev_str.isdigit() else dev_str
-        cap = cv2.VideoCapture(src, cv2.CAP_V4L2)
-        if not cap.isOpened():
-            cap = cv2.VideoCapture(src)
+        if is_win:
+            cap = cv2.VideoCapture(src, cv2.CAP_DSHOW)
+            if not cap.isOpened():
+                cap.release()
+                cap = cv2.VideoCapture(src, cv2.CAP_MSMF)
+            if not cap.isOpened():
+                cap.release()
+                cap = cv2.VideoCapture(src)
+        else:
+            cap = cv2.VideoCapture(src, cv2.CAP_V4L2)
+            if not cap.isOpened():
+                cap = cv2.VideoCapture(src)
         if not cap.isOpened():
             self._connected = False
             self._status_msg = f"USB 相机打开失败 ({dev_str})"
@@ -351,7 +411,12 @@ class CameraManager:
         if frame is None:
             return False, f"{role.display_name} 当前无可用画面", None
         save_path.parent.mkdir(parents=True, exist_ok=True)
-        ok = cv2.imwrite(str(save_path), frame)
-        if not ok:
-            return False, f"保存图像失败: {save_path}", None
+        ext = save_path.suffix or ".png"
+        ok_enc, buf = cv2.imencode(ext, frame)
+        if not ok_enc:
+            return False, f"图像编码失败: {save_path}", None
+        try:
+            save_path.write_bytes(buf.tobytes())
+        except Exception as exc:
+            return False, f"保存图像失败: {save_path} ({exc})", None
         return True, f"已保存图像: {save_path.name}", frame
