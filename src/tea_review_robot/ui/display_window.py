@@ -6,6 +6,7 @@ from typing import Dict, List, Optional
 from qtpy.QtCore import Qt, QTimer
 from qtpy.QtGui import QColor
 from qtpy.QtWidgets import (
+    QDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -13,6 +14,7 @@ from qtpy.QtWidgets import (
     QLabel,
     QMainWindow,
     QPushButton,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -26,6 +28,143 @@ from tea_review_robot.ui.styles import DISPLAY_UI_STYLE, bgr_to_qpixmap, load_im
 from tea_review_robot.vision.barcode_scanner import BarcodeScanner
 from tea_review_robot.vision.camera_manager import CameraManager
 from tea_review_robot.workflow.controller import WorkflowController, WorkflowStage
+
+
+class SampleGalleryDialog(QDialog):
+    """本轮全部茶样同屏多图对照窗口（原茶 + 成品1 + 成品2 并排对比）。"""
+
+    def __init__(self, controller: WorkflowController, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.controller = controller
+        self.setWindowTitle(f"第 {controller.round_no} 轮 — 全部茶样同屏多图对照")
+        self.resize(1360, 820)
+        self.setStyleSheet(
+            "QDialog { background-color:#09111f; color:#f8fafc; }"
+            "QFrame#rowCard { background-color:#111c32; border:1px solid #1e293b; border-radius:10px; }"
+            "QPushButton { background-color:#1e293b; color:#e2e8f0; border:1px solid #334155; "
+            "border-radius:6px; padding:6px 14px; font-weight:700; }"
+            "QPushButton:hover { background-color:#334155; color:#ffffff; }"
+        )
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
+
+        hdr = QHBoxLayout()
+        self.lbl_title = QLabel()
+        self.lbl_title.setStyleSheet("font-size:18px; font-weight:800; color:#34d399;")
+        btn_refresh = QPushButton("刷新图像")
+        btn_refresh.clicked.connect(self._populate)
+        btn_close = QPushButton("关闭")
+        btn_close.clicked.connect(self.accept)
+        hdr.addWidget(self.lbl_title)
+        hdr.addStretch()
+        hdr.addWidget(btn_refresh)
+        hdr.addWidget(btn_close)
+        root.addLayout(hdr)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setStyleSheet("background:transparent;")
+        root.addWidget(self.scroll, 1)
+
+        self._populate()
+
+    def _populate(self) -> None:
+        recs = list(self.controller.records.values())
+        self.lbl_title.setText(f"第 {self.controller.round_no} 轮 · 全部茶样同屏多图对照（共 {len(recs)} 份）")
+
+        container = QWidget()
+        container.setStyleSheet("background:transparent;")
+        vl = QVBoxLayout(container)
+        vl.setContentsMargins(2, 2, 6, 2)
+        vl.setSpacing(10)
+
+        for r in recs:
+            card = QFrame()
+            card.setObjectName("rowCard")
+            hl = QHBoxLayout(card)
+            hl.setContentsMargins(12, 10, 12, 10)
+            hl.setSpacing(12)
+
+            # 左侧：茶样摘要信息
+            info = QWidget()
+            info.setFixedWidth(210)
+            info.setStyleSheet("background:transparent;")
+            il = QVBoxLayout(info)
+            il.setContentsMargins(0, 0, 0, 0)
+            il.setSpacing(6)
+
+            badge_color = "#065f46" if r.is_reference else "#1e3a5f"
+            tag = "参照样" if r.is_reference else "盲样"
+            lbl_id = QLabel(f"{r.sample_id} · {r.label} ({tag})")
+            lbl_id.setWordWrap(True)
+            lbl_id.setStyleSheet(
+                f"background:{badge_color}; color:#f8fafc; padding:6px 8px; border-radius:6px; font-size:14px; font-weight:700;"
+            )
+            frag_s = f"{r.dry_features.fragment_ratio_pct:.2f}%" if r.dry_features else "--"
+            de_s = (
+                "基准"
+                if (r.soup_features and r.soup_features.delta_e is None)
+                else (f"{r.soup_features.delta_e:.2f}" if r.soup_features else "--")
+            )
+            steep_s = f"{r.steep_actual_s:.0f}s" if r.steep_actual_s > 0 else "--"
+            disp_s = r.manual_disposition or (r.ai_review.disposition if r.ai_review else "待审评")
+            lbl_meta = QLabel(
+                f"状态：{r.status}\n"
+                f"静泡：{steep_s}\n"
+                f"碎片占比：{frag_s}\n"
+                f"汤色 ΔE*ab：{de_s}\n"
+                f"处置建议：{disp_s}"
+            )
+            lbl_meta.setWordWrap(True)
+            lbl_meta.setStyleSheet("color:#cbd5e1; font-size:12px; line-height:1.5;")
+            il.addWidget(lbl_id)
+            il.addWidget(lbl_meta)
+            il.addStretch()
+            hl.addWidget(info)
+
+            # 右侧三列图像：原茶 / 成品1 / 成品2
+            raw_path = (
+                r.dry_features.annotated_image_path
+                if r.dry_features and r.dry_features.annotated_image_path
+                else r.raw_image_path
+            )
+            brew1_path = (
+                r.soup_features.annotated_image_path
+                if r.soup_features and r.soup_features.annotated_image_path
+                else r.brew_image_path
+            )
+            brew2_path = r.brew2_image_path
+
+            for title, path in (
+                ("原茶定格（形态标注）", raw_path),
+                ("成品 1（主视角 · 色差标注）", brew1_path),
+                ("成品 2（副视角定格）", brew2_path),
+            ):
+                box = QFrame()
+                box.setStyleSheet("background:#09111f; border:1px solid #1e293b; border-radius:8px;")
+                bl = QVBoxLayout(box)
+                bl.setContentsMargins(6, 5, 6, 6)
+                bl.setSpacing(4)
+                lt = QLabel(title)
+                lt.setStyleSheet("color:#94a3b8; font-size:11px; font-weight:700; border:none;")
+                img = QLabel("未拍摄")
+                img.setAlignment(Qt.AlignCenter)
+                img.setFixedSize(330, 215)
+                img.setStyleSheet("background:#020617; color:#64748b; border-radius:6px; border:none;")
+                if path:
+                    pix = load_image_to_qpixmap(path, 324, 209)
+                    if not pix.isNull():
+                        img.setPixmap(pix)
+                bl.addWidget(lt)
+                bl.addWidget(img, 0, Qt.AlignCenter)
+                hl.addWidget(box, 1)
+
+            vl.addWidget(card)
+
+        vl.addStretch()
+        self.scroll.setWidget(container)
 
 
 class DisplayWindow(QMainWindow):
@@ -51,6 +190,8 @@ class DisplayWindow(QMainWindow):
         self.scanner = scanner or BarcodeScanner()
         self._last_wrist_code: str = ""
         self._live_labels: Dict[CameraRole, QLabel] = {}
+        self._view_sample_id: Optional[str] = None
+        self._compare_row_sids: List[str] = []
 
         self.setWindowTitle("珠茶智能辅助审评机器人 — 智慧屏展示端")
         self.resize(1480, 880)
@@ -280,15 +421,40 @@ class DisplayWindow(QMainWindow):
         cmp_l = QVBoxLayout(cmp_card)
         cmp_l.setContentsMargins(16, 12, 16, 12)
         cmp_l.setSpacing(8)
-        t_cmp = QLabel("本轮茶样对照汇总（以成交样 R 为基准）")
+
+        cmp_head = QHBoxLayout()
+        cmp_head.setSpacing(8)
+        t_cmp = QLabel("本轮茶样对照汇总（点击行可切换查看该茶样图像）")
         t_cmp.setObjectName("cardTitle")
+        self.lbl_preview_hint = QLabel("")
+        self.lbl_preview_hint.setStyleSheet(
+            "background:#78350f; color:#fde68a; border:1px solid #f59e0b; border-radius:6px; "
+            "padding:2px 8px; font-size:11px; font-weight:700;"
+        )
+        self.lbl_preview_hint.setVisible(False)
+        self.btn_follow_cur = QPushButton("返回当前检测样")
+        self.btn_follow_cur.setObjectName("subtleBtn")
+        self.btn_follow_cur.setVisible(False)
+        self.btn_follow_cur.clicked.connect(self._on_follow_current_sample)
+        btn_gallery = QPushButton("同屏多图对照")
+        btn_gallery.setObjectName("subtleBtn")
+        btn_gallery.clicked.connect(self._open_sample_gallery)
+        cmp_head.addWidget(t_cmp)
+        cmp_head.addStretch()
+        cmp_head.addWidget(self.lbl_preview_hint)
+        cmp_head.addWidget(self.btn_follow_cur)
+        cmp_head.addWidget(btn_gallery)
+
         self.tbl_compare = QTableWidget(0, 5)
         self.tbl_compare.setHorizontalHeaderLabels(["样号", "状态", "静泡", "整碎", "处置建议"])
         self.tbl_compare.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.tbl_compare.verticalHeader().setVisible(False)
         self.tbl_compare.setAlternatingRowColors(True)
         self.tbl_compare.setEditTriggers(QTableWidget.NoEditTriggers)
-        cmp_l.addWidget(t_cmp)
+        self.tbl_compare.setSelectionBehavior(QTableWidget.SelectRows)
+        self.tbl_compare.setSelectionMode(QTableWidget.SingleSelection)
+        self.tbl_compare.cellClicked.connect(self._on_compare_row_clicked)
+        cmp_l.addLayout(cmp_head)
         cmp_l.addWidget(self.tbl_compare, 1)
 
         bot_row.addWidget(ai_card, 2)
@@ -297,11 +463,28 @@ class DisplayWindow(QMainWindow):
 
     def _connect_signals(self) -> None:
         self.controller.stage_changed.connect(self._on_stage_changed)
-        self.controller.sample_changed.connect(lambda _: self._refresh_all_data())
+        self.controller.sample_changed.connect(lambda _: self._on_follow_current_sample())
         self.controller.records_updated.connect(self._refresh_all_data)
         self.controller.countdown_updated.connect(self._on_countdown_updated)
-        self.controller.raw_image_updated.connect(lambda _r, _a: self._refresh_all_data())
-        self.controller.brew_image_updated.connect(lambda _b, _a: self._refresh_all_data())
+        self.controller.raw_image_updated.connect(lambda _r, _a: self._on_follow_current_sample())
+        self.controller.brew_image_updated.connect(lambda _b, _a: self._on_follow_current_sample())
+
+    def _on_follow_current_sample(self) -> None:
+        self._view_sample_id = None
+        self._refresh_all_data()
+
+    def _on_compare_row_clicked(self, row: int, col: int) -> None:
+        # 点击最后一列「人工评审」按钮时由按钮自身处理，不重复触发
+        if col == self.tbl_compare.columnCount() - 1:
+            return
+        if 0 <= row < len(self._compare_row_sids):
+            sid = self._compare_row_sids[row]
+            self._view_sample_id = None if sid == self.controller.current_sample_id else sid
+            self._refresh_all_data()
+
+    def _open_sample_gallery(self) -> None:
+        dlg = SampleGalleryDialog(self.controller, parent=self)
+        dlg.exec_()
 
     def _stage_to_macro_index(self, stage: WorkflowStage) -> int:
         if stage in (WorkflowStage.IDLE, WorkflowStage.ASK_RAW_CAPTURE, WorkflowStage.CONFIRM_RAW_IMAGE):
@@ -363,9 +546,29 @@ class DisplayWindow(QMainWindow):
                 lbl.setPixmap(pix)
 
     def _refresh_all_data(self) -> None:
-        rec = self.controller.current_record
+        active_rec = self.controller.current_record
+        if active_rec is not None:
+            self.lbl_sample_badge.setText(
+                f"第 {self.controller.round_no} 轮 · 当前茶样：{active_rec.sample_id}（{active_rec.label}）"
+            )
+
+        view_sid = (
+            self._view_sample_id
+            if (self._view_sample_id and self._view_sample_id in self.controller.records)
+            else self.controller.current_sample_id
+        )
+        is_previewing_other = bool(view_sid and view_sid != self.controller.current_sample_id)
+        if is_previewing_other:
+            self.lbl_preview_hint.setText(f"正在查看：{view_sid}")
+            self.lbl_preview_hint.setVisible(True)
+            self.btn_follow_cur.setVisible(True)
+        else:
+            self._view_sample_id = None
+            self.lbl_preview_hint.setVisible(False)
+            self.btn_follow_cur.setVisible(False)
+
+        rec = self.controller.records.get(view_sid)
         if rec is not None:
-            self.lbl_sample_badge.setText(f"第 {self.controller.round_no} 轮 · 当前茶样：{rec.sample_id}（{rec.label}）")
 
             raw_show = (
                 rec.dry_features.annotated_image_path
@@ -463,6 +666,7 @@ class DisplayWindow(QMainWindow):
         self.tbl_compare.setHorizontalHeaderLabels(col_headers)
 
         recs = list(self.controller.records.values())
+        self._compare_row_sids = [r.sample_id for r in recs]
         self.tbl_compare.setRowCount(len(recs))
         disp_col = len(col_headers) - 2
         review_col = len(col_headers) - 1
@@ -515,6 +719,12 @@ class DisplayWindow(QMainWindow):
             cl.setContentsMargins(6, 4, 6, 4)
             cl.addWidget(btn_rev)
             self.tbl_compare.setCellWidget(row, review_col, cell_box)
+
+        # 高亮当前正在展示图像的茶样行
+        if view_sid in self._compare_row_sids:
+            self.tbl_compare.blockSignals(True)
+            self.tbl_compare.selectRow(self._compare_row_sids.index(view_sid))
+            self.tbl_compare.blockSignals(False)
 
     def _open_manual_review(self, sample_id: str) -> None:
         rec = self.controller.records.get(sample_id)
