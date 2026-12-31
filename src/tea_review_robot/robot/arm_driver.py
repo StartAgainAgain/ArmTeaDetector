@@ -8,18 +8,27 @@ import math
 import threading
 import time
 
-from tea_review_robot.config.models import ArmId
+from tea_review_robot.config.models import ArmId, EndEffectorType
 from tea_review_robot.config.settings import ArmConfig
 
 
 class BaseArmDriver(ABC):
-    """单台机械臂抽象控制接口。"""
+    """单台机械臂抽象控制接口（支持知行夹爪与傲意 RH-A001 灵巧手）。"""
 
-    def __init__(self, arm_id: ArmId, ip: str, port: int = 8080):
+    def __init__(
+        self,
+        arm_id: ArmId,
+        ip: str,
+        port: int = 8080,
+        end_effector: EndEffectorType = EndEffectorType.ZHIXING_GRIPPER,
+        rohand_slave_id: int = 2,
+    ):
         self.arm_id = arm_id
         self.dof = arm_id.dof
         self.ip = ip
         self.port = port
+        self.end_effector = end_effector
+        self.rohand_slave_id = rohand_slave_id
         self._lock = threading.RLock()
         self._connected = False
         self._drag_teaching = False
@@ -101,6 +110,19 @@ class BaseArmDriver(ABC):
     def get_gripper_position(self) -> Tuple[bool, int]:
         return False, 0
 
+    def set_hand_pose(
+        self,
+        positions: List[int],
+        speed: int = 50,
+        force: int = 50,
+        block: bool = True,
+        stop_event: Optional[threading.Event] = None,
+    ) -> Tuple[bool, str]:
+        return False, "当前末端不是灵巧手"
+
+    def get_hand_pose(self) -> Tuple[bool, List[int]]:
+        return False, [0, 0, 0, 0, 0, 0]
+
 
 class RealManArmDriver(BaseArmDriver):
     """基于睿尔曼官方 Python SDK (Robotic_Arm) 的 TCP 直连驱动，适配 RM65 (6轴) 与 RM75 (7轴) 及知行 Modbus RTU 夹爪。"""
@@ -117,12 +139,28 @@ class RealManArmDriver(BaseArmDriver):
     ZX_REG_STATUS = 0x0606 # 运行状态 (0=静止/到位, 非0=运动中)
     ZX_REG_CUR_POS = 0x060D # 实时位置反馈
 
-    def __init__(self, arm_id: ArmId, ip: str, port: int = 8080):
-        super().__init__(arm_id, ip, port)
+    # 傲意灵巧手 (ROHand RH-A001) 标准 Modbus RTU 寄存器地址
+    ROH_REG_PROTO = 1000       # 协议版本 (探测在线)
+    ROH_REG_FORCE_BASE = 1115  # 6 通道力阈值 (1115~1120)
+    ROH_REG_SPEED_BASE = 1125  # 6 通道速度 (1125~1130)
+    ROH_REG_POS_TGT = 1135     # 6 通道目标位置 (1135~1140, 0~65535)
+    ROH_REG_POS_CUR = 1145     # 6 通道当前位置反馈 (1145~1150, 0~65535)
+
+    def __init__(
+        self,
+        arm_id: ArmId,
+        ip: str,
+        port: int = 8080,
+        end_effector: EndEffectorType = EndEffectorType.ZHIXING_GRIPPER,
+        rohand_slave_id: int = 2,
+    ):
+        super().__init__(arm_id, ip, port, end_effector=end_effector, rohand_slave_id=rohand_slave_id)
         self._arm = None
         self._handle = None
         self._zx_initialized = False
+        self._roh_initialized = False
         self._last_gripper_pos = 1000
+        self._last_hand_pose: List[int] = [0, 0, 0, 0, 0, 0]
         self._cached_joints: List[float] = []
 
     def connect(self) -> Tuple[bool, str]:
@@ -151,12 +189,149 @@ class RealManArmDriver(BaseArmDriver):
                     self._connected = False
                     return False, f"{self.arm_id.display_name} 连接失败 ({self.ip}:{self.port})"
                 self._connected = True
-                # 自动确保末端 24V 供电与 RS485 Modbus RTU 主站模式，并探测知行夹爪
-                grip_note = self._setup_zhixing_modbus()
-                return True, f"{self.arm_id.display_name} 已连接 ({self.ip}:{self.port}) | {grip_note}"
+                # 按配置的末端类型自动开启 24V 供电 + RS485 Modbus RTU 并探测在线状态
+                if self.end_effector == EndEffectorType.OYMOTION_ROHAND:
+                    ee_note = self._setup_rohand_modbus()
+                elif self.end_effector == EndEffectorType.ZHIXING_GRIPPER:
+                    ee_note = self._setup_zhixing_modbus()
+                else:
+                    ee_note = "无末端执行器"
+                return True, f"{self.arm_id.display_name} 已连接 ({self.ip}:{self.port}) | {ee_note}"
             except Exception as exc:
                 self._connected = False
                 return False, f"{self.arm_id.display_name} 连接异常: {exc}"
+
+    def _setup_rohand_modbus(self) -> str:
+        """配置末端 24V 电源与 Modbus RTU (port=1, 115200)，探测傲意 RH-A001 灵巧手在线状态。"""
+        if self._arm is None:
+            return "未初始化灵巧手"
+        try:
+            from Robotic_Arm.rm_robot_interface import rm_peripheral_read_write_params_t
+
+            self._arm.rm_set_tool_voltage(3)  # 3 = 24V
+            self._arm.rm_set_modbus_mode(self.ZX_PORT, self.ZX_BAUDRATE, 2)
+            p_ver = rm_peripheral_read_write_params_t(
+                port=self.ZX_PORT, address=self.ROH_REG_PROTO, device=self.rohand_slave_id, num=1
+            )
+            ret, ver = self._arm.rm_read_holding_registers(p_ver)
+            if ret == 0:
+                self._roh_initialized = True
+                # 同步读取当前 6 指实时位置
+                ok_p, cur = self._read_rohand_pose_locked()
+                if ok_p:
+                    self._last_hand_pose = cur
+                return f"傲意灵巧手 RH-A001 在线(ID={self.rohand_slave_id}, proto={ver & 0xFFFF})"
+            self._roh_initialized = False
+            return f"未检测到傲意灵巧手(ID={self.rohand_slave_id})"
+        except Exception as exc:
+            self._roh_initialized = False
+            return f"灵巧手探测跳过({exc})"
+
+    def _read_rohand_pose_locked(self) -> Tuple[bool, List[int]]:
+        """在已持锁状态下读取傲意灵巧手 6 自由度当前位置（映射为 0~1000）。"""
+        from Robotic_Arm.rm_robot_interface import rm_peripheral_read_write_params_t
+
+        poses: List[int] = []
+        for idx in range(6):
+            p = rm_peripheral_read_write_params_t(
+                port=self.ZX_PORT, address=self.ROH_REG_POS_CUR + idx, device=self.rohand_slave_id, num=1
+            )
+            ret, raw = self._arm.rm_read_holding_registers(p)
+            if ret != 0:
+                return False, list(self._last_hand_pose)
+            u16 = raw & 0xFFFF
+            poses.append(max(0, min(1000, int(round(u16 * 1000.0 / 65535.0)))))
+        return True, poses
+
+    def get_hand_pose(self) -> Tuple[bool, List[int]]:
+        with self._lock:
+            if not self._connected or self._arm is None or not self._roh_initialized:
+                return False, list(self._last_hand_pose)
+            ok, poses = self._read_rohand_pose_locked()
+            if ok:
+                self._last_hand_pose = poses
+                return True, poses
+            return True, list(self._last_hand_pose)
+
+    def set_hand_pose(
+        self,
+        positions: List[int],
+        speed: int = 50,
+        force: int = 50,
+        block: bool = True,
+        stop_event: Optional[threading.Event] = None,
+    ) -> Tuple[bool, str]:
+        """控制傲意 RH-A001 灵巧手 6 个自由度（范围 0=伸直 ~ 1000=弯曲），block=True 时等待全部手指到位/稳态。"""
+        if len(positions) != 6:
+            return False, f"灵巧手需要 6 个自由度位置，收到 {len(positions)} 个"
+        with self._lock:
+            if not self._connected or self._arm is None:
+                return False, f"{self.arm_id.display_name} 未连接"
+            try:
+                from Robotic_Arm.rm_robot_interface import rm_peripheral_read_write_params_t
+
+                if not self._roh_initialized:
+                    self._setup_rohand_modbus()
+                    if not self._roh_initialized:
+                        return False, f"{self.arm_id.display_name} 末端未检测到傲意灵巧手(ID={self.rohand_slave_id})"
+
+                norm_pos = [max(0, min(1000, int(v))) for v in positions]
+                raw_spd = max(1, min(65535, int(round(max(1, min(100, int(speed))) * 65535.0 / 100.0))))
+                raw_frc = max(1, min(65535, int(round(max(1, min(100, int(force))) * 65535.0 / 100.0))))
+
+                # 写入 6 通道速度、力阈值与目标位置
+                for idx in range(6):
+                    p_spd = rm_peripheral_read_write_params_t(
+                        port=self.ZX_PORT, address=self.ROH_REG_SPEED_BASE + idx, device=self.rohand_slave_id, num=1
+                    )
+                    self._arm.rm_write_single_register(p_spd, raw_spd)
+                    p_frc = rm_peripheral_read_write_params_t(
+                        port=self.ZX_PORT, address=self.ROH_REG_FORCE_BASE + idx, device=self.rohand_slave_id, num=1
+                    )
+                    self._arm.rm_write_single_register(p_frc, raw_frc)
+
+                for idx, val in enumerate(norm_pos):
+                    raw_u16 = max(0, min(65535, int(round(val * 65535.0 / 1000.0))))
+                    p_tgt = rm_peripheral_read_write_params_t(
+                        port=self.ZX_PORT, address=self.ROH_REG_POS_TGT + idx, device=self.rohand_slave_id, num=1
+                    )
+                    ret = self._arm.rm_write_single_register(p_tgt, raw_u16)
+                    if ret != 0:
+                        return False, f"灵巧手写手指 {idx+1} 目标寄存器失败，错误码: {ret}"
+
+                self._last_hand_pose = norm_pos
+
+                if block:
+                    # 轮询 6 通道实时位置反馈，直至全部到达目标或进入夹持稳态
+                    t0 = time.monotonic()
+                    last_fb: Optional[List[int]] = None
+                    stable_ticks = 0
+                    while time.monotonic() - t0 < 4.5:
+                        if stop_event is not None and stop_event.is_set():
+                            return False, "灵巧手等待被急停中止"
+                        ok_fb, cur_fb = self._read_rohand_pose_locked()
+                        if ok_fb and (time.monotonic() - t0) >= 0.30:
+                            near_target = all(abs(a - b) <= 25 for a, b in zip(cur_fb, norm_pos))
+                            if near_target:
+                                self._last_hand_pose = cur_fb
+                                break
+                            if last_fb is not None and all(abs(a - b) <= 8 for a, b in zip(cur_fb, last_fb)):
+                                stable_ticks += 1
+                            else:
+                                stable_ticks = 0
+                            last_fb = cur_fb
+                            if stable_ticks >= 3:
+                                self._last_hand_pose = cur_fb
+                                break
+                        if stop_event is not None:
+                            if stop_event.wait(0.08):
+                                return False, "灵巧手等待被急停中止"
+                        else:
+                            time.sleep(0.08)
+
+                return True, f"{self.arm_id.display_name} 傲意灵巧手已到位 -> {norm_pos}"
+            except Exception as exc:
+                return False, f"傲意灵巧手控制异常: {exc}"
 
     def _setup_zhixing_modbus(self) -> str:
         """配置末端 24V 电源与 Modbus RTU (port=1, 115200)，若检测到知行夹爪则自动确认使能。"""
@@ -318,6 +493,7 @@ class RealManArmDriver(BaseArmDriver):
             self._connected = False
             self._drag_teaching = False
             self._zx_initialized = False
+            self._roh_initialized = False
 
     def _validate_joints(self, joints: List[float]) -> Optional[str]:
         if len(joints) != self.dof:
@@ -506,10 +682,18 @@ class RealManArmDriver(BaseArmDriver):
 class MockArmDriver(BaseArmDriver):
     """无实机时的模拟机械臂驱动，用于完整调试 UI、拖拽录制与双臂流程。"""
 
-    def __init__(self, arm_id: ArmId, ip: str = "127.0.0.1", port: int = 8080):
-        super().__init__(arm_id, ip, port)
+    def __init__(
+        self,
+        arm_id: ArmId,
+        ip: str = "127.0.0.1",
+        port: int = 8080,
+        end_effector: EndEffectorType = EndEffectorType.ZHIXING_GRIPPER,
+        rohand_slave_id: int = 2,
+    ):
+        super().__init__(arm_id, ip, port, end_effector=end_effector, rohand_slave_id=rohand_slave_id)
         self._joints: List[float] = [0.0] * self.dof
         self._gripper_pos: int = 1000  # 1000=张开, 0=闭合
+        self._hand_pose: List[int] = [0, 0, 0, 0, 0, 0]
         self._drag_t0: float = 0.0
 
     def connect(self) -> Tuple[bool, str]:
@@ -620,6 +804,24 @@ class MockArmDriver(BaseArmDriver):
     def get_gripper_position(self) -> Tuple[bool, int]:
         return self._connected, self._gripper_pos
 
+    def set_hand_pose(
+        self,
+        positions: List[int],
+        speed: int = 50,
+        force: int = 50,
+        block: bool = True,
+        stop_event: Optional[threading.Event] = None,
+    ) -> Tuple[bool, str]:
+        if len(positions) != 6:
+            return False, "[模拟] 灵巧手需要 6 个自由度位置"
+        if block:
+            time.sleep(0.12)
+        self._hand_pose = [max(0, min(1000, int(v))) for v in positions]
+        return True, f"[模拟] {self.arm_id.display_name} 傲意灵巧手姿态 -> {self._hand_pose}"
+
+    def get_hand_pose(self) -> Tuple[bool, List[int]]:
+        return self._connected, list(self._hand_pose)
+
 
 class DualArmManager:
     """统一管理 1 号臂 (RM65) 与 2 号臂 (RM75)。"""
@@ -631,12 +833,22 @@ class DualArmManager:
 
     def _build_drivers(self) -> None:
         self.disconnect_all()
-        if self.arm_cfg.mock_mode:
-            self.arms[ArmId.ARM1_RM65] = MockArmDriver(ArmId.ARM1_RM65, self.arm_cfg.arm1_ip, self.arm_cfg.arm1_port)
-            self.arms[ArmId.ARM2_RM75] = MockArmDriver(ArmId.ARM2_RM75, self.arm_cfg.arm2_ip, self.arm_cfg.arm2_port)
-        else:
-            self.arms[ArmId.ARM1_RM65] = RealManArmDriver(ArmId.ARM1_RM65, self.arm_cfg.arm1_ip, self.arm_cfg.arm1_port)
-            self.arms[ArmId.ARM2_RM75] = RealManArmDriver(ArmId.ARM2_RM75, self.arm_cfg.arm2_ip, self.arm_cfg.arm2_port)
+        ee1 = EndEffectorType(self.arm_cfg.arm1_end_effector)
+        ee2 = EndEffectorType(self.arm_cfg.arm2_end_effector)
+        cls = MockArmDriver if self.arm_cfg.mock_mode else RealManArmDriver
+        self.arms[ArmId.ARM1_RM65] = cls(
+            ArmId.ARM1_RM65,
+            self.arm_cfg.arm1_ip,
+            self.arm_cfg.arm1_port,
+            end_effector=ee1,
+            rohand_slave_id=self.arm_cfg.arm1_rohand_slave_id,
+        )
+        self.arms[ArmId.ARM2_RM75] = cls(
+            ArmId.ARM2_RM75,
+            self.arm_cfg.arm2_ip,
+            self.arm_cfg.arm2_port,
+            end_effector=ee2,
+        )
 
     def reconfigure(self, arm_cfg: ArmConfig) -> None:
         self.arm_cfg = arm_cfg

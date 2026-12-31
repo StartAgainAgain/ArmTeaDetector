@@ -21,6 +21,21 @@ class ArmId(str, Enum):
         return 6 if self == ArmId.ARM1_RM65 else 7
 
 
+class EndEffectorType(str, Enum):
+    NONE = "none"
+    ZHIXING_GRIPPER = "zhixing_gripper"   # 知行二指电爪 (Modbus RTU)
+    OYMOTION_ROHAND = "oymotion_rohand"   # 傲意 RH-A001 六自由度灵巧手 (Modbus RTU)
+
+    @property
+    def display_name(self) -> str:
+        mapping = {
+            EndEffectorType.NONE: "无末端",
+            EndEffectorType.ZHIXING_GRIPPER: "知行夹爪",
+            EndEffectorType.OYMOTION_ROHAND: "傲意灵巧手 (RH-A001)",
+        }
+        return mapping[self]
+
+
 class CameraRole(str, Enum):
     RAW = "raw"                # 原料摄像头 (USB · 拍原茶)
     BREW1 = "brew1"            # 成品摄像头 1 (USB · 拍泡好茶主视角)
@@ -57,6 +72,7 @@ class StepType(str, Enum):
     GRIPPER_PICK = "gripper_pick"    # 知行夹爪夹紧
     GRIPPER_RELEASE = "gripper_release"  # 知行夹爪松开
     GRIPPER_POS = "gripper_pos"      # 知行夹爪指定开合度 (0~1000)
+    HAND_POSE = "hand_pose"          # 傲意灵巧手 6 自由度姿态 (0~1000)
     WAIT = "wait"                    # 短暂停顿 (秒)
 
 
@@ -108,10 +124,13 @@ class TrajectoryStep:
     position: int = 500      # 独立夹爪步骤的目标位置 (0-1000)
     duration: float = 0.0    # 等待秒数或采样间隔
     note: str = ""
-    # 一体化路点字段：在 JOINT_MOVE 路点到位后同步执行并等待夹爪到位
+    # 一体化路点字段：在 JOINT_MOVE 路点到位后同步执行并等待末端到位
     gripper_pos: Optional[int] = None
     gripper_speed: int = 50
     gripper_force: int = 40
+    # 傲意灵巧手 6 自由度目标位置 [拇指弯, 食指, 中指, 无名指, 小指, 拇指旋] (0~1000)
+    hand_pos: Optional[List[int]] = None
+    hand_posture: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

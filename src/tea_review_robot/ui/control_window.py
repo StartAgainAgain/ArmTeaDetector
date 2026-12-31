@@ -13,6 +13,7 @@ from qtpy.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -40,6 +41,7 @@ from qtpy.QtWidgets import (
 from tea_review_robot.config.models import (
     ArmId,
     CameraRole,
+    EndEffectorType,
     OperationSlot,
     StepType,
     Trajectory,
@@ -84,6 +86,11 @@ class ControlWindow(QMainWindow):
 
         self._wp_steps: List[TrajectoryStep] = []
         self._last_wrist_code: str = ""
+        self._hand_slider_suppress = False
+        self._hand_follow_timer = QTimer(self)
+        self._hand_follow_timer.setSingleShot(True)
+        self._hand_follow_timer.setInterval(120)
+        self._hand_follow_timer.timeout.connect(self._on_hand_slider_commit)
 
         self.setWindowTitle("珠茶智能辅助审评机器人 — 控制终端")
         self.resize(1460, 880)
@@ -414,15 +421,16 @@ class ControlWindow(QMainWindow):
         left_col = QVBoxLayout()
         left_col.setSpacing(10)
 
-        # 机械臂与夹爪控制卡
-        grp_arm = QGroupBox("1. 机械臂拖动示教与知行夹爪")
+        # 机械臂与末端控制卡
+        grp_arm = QGroupBox("1. 机械臂拖动示教与末端控制（傲意灵巧手 / 知行夹爪）")
         vl_arm = QVBoxLayout(grp_arm)
-        vl_arm.setSpacing(10)
+        vl_arm.setSpacing(8)
 
         r1 = QHBoxLayout()
         self.cmb_teach_arm = QComboBox()
         self.cmb_teach_arm.addItem(ArmId.ARM1_RM65.display_name, ArmId.ARM1_RM65.value)
         self.cmb_teach_arm.addItem(ArmId.ARM2_RM75.display_name, ArmId.ARM2_RM75.value)
+        self.cmb_teach_arm.currentIndexChanged.connect(self._sync_end_effector_panel)
         self.btn_drag_toggle = QPushButton("开启拖动示教")
         self.btn_drag_toggle.setObjectName("btnWarning")
         self.btn_drag_toggle.clicked.connect(self._on_toggle_drag_teach)
@@ -448,6 +456,29 @@ class ControlWindow(QMainWindow):
         r2.addStretch()
         vl_arm.addLayout(r2)
 
+        # 通用速度与力度设置
+        spd_row = QHBoxLayout()
+        spd_row.addWidget(QLabel("末端速度%:"))
+        self.spn_gp_speed = QSpinBox()
+        self.spn_gp_speed.setRange(1, 100)
+        self.spn_gp_speed.setValue(50)
+        spd_row.addWidget(self.spn_gp_speed)
+        spd_row.addWidget(QLabel("力度%:"))
+        self.spn_gp_force = QSpinBox()
+        self.spn_gp_force.setRange(1, 100)
+        self.spn_gp_force.setValue(40)
+        spd_row.addWidget(self.spn_gp_force)
+        spd_row.addStretch()
+        vl_arm.addLayout(spd_row)
+
+        # 末端切换堆叠面板：Page 0 = 知行夹爪，Page 1 = 傲意灵巧手 RH-A001
+        self.ee_stack = QStackedWidget()
+
+        # Page 0: 知行夹爪
+        p_zx = QWidget()
+        v_zx = QVBoxLayout(p_zx)
+        v_zx.setContentsMargins(0, 2, 0, 0)
+        v_zx.setSpacing(6)
         r3 = QHBoxLayout()
         r3.addWidget(QLabel("开合度(0闭~1000开):"))
         self.sld_gp_pos = QSlider(Qt.Horizontal)
@@ -460,20 +491,9 @@ class ControlWindow(QMainWindow):
         self.spn_gp_pos.valueChanged.connect(self.sld_gp_pos.setValue)
         r3.addWidget(self.sld_gp_pos, 1)
         r3.addWidget(self.spn_gp_pos)
-        vl_arm.addLayout(r3)
+        v_zx.addLayout(r3)
 
         r4 = QHBoxLayout()
-        r4.addWidget(QLabel("速度%:"))
-        self.spn_gp_speed = QSpinBox()
-        self.spn_gp_speed.setRange(1, 100)
-        self.spn_gp_speed.setValue(50)
-        r4.addWidget(self.spn_gp_speed)
-        r4.addWidget(QLabel("力度%:"))
-        self.spn_gp_force = QSpinBox()
-        self.spn_gp_force.setRange(1, 100)
-        self.spn_gp_force.setValue(40)
-        r4.addWidget(self.spn_gp_force)
-
         btn_gp_pick = QPushButton("夹紧(0)")
         btn_gp_pick.clicked.connect(self._on_gripper_pick)
         btn_gp_rel = QPushButton("松开(1000)")
@@ -484,8 +504,105 @@ class ControlWindow(QMainWindow):
         r4.addWidget(btn_gp_pick)
         r4.addWidget(btn_gp_rel)
         r4.addWidget(btn_gp_pos)
-        vl_arm.addLayout(r4)
+        r4.addStretch()
+        v_zx.addLayout(r4)
+        self.ee_stack.addWidget(p_zx)
+
+        # Page 1: 傲意灵巧手 RH-A001 (6 自由度 + 快捷手势)
+        p_roh = QWidget()
+        v_roh = QVBoxLayout(p_roh)
+        v_roh.setContentsMargins(0, 2, 0, 0)
+        v_roh.setSpacing(6)
+
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(5)
+        preset_row.addWidget(QLabel("快捷手势:"))
+        self.cmb_hand_preset = QComboBox()
+        self.cmb_hand_preset.currentIndexChanged.connect(self._on_hand_preset_selected)
+        btn_run_preset = QPushButton("执行")
+        btn_run_preset.setObjectName("btnSuccess")
+        btn_run_preset.clicked.connect(self._on_run_hand_preset)
+        btn_open_hand = QPushButton("全张开")
+        btn_open_hand.clicked.connect(lambda: self._execute_hand_pose([0, 0, 0, 0, 0, 0], "全张开"))
+        preset_row.addWidget(self.cmb_hand_preset, 1)
+        preset_row.addWidget(btn_run_preset)
+        preset_row.addWidget(btn_open_hand)
+        v_roh.addLayout(preset_row)
+
+        preset_mgr_row = QHBoxLayout()
+        preset_mgr_row.setSpacing(5)
+        btn_update_preset = QPushButton("保存修改")
+        btn_update_preset.setObjectName("btnWarning")
+        btn_update_preset.setToolTip("用当前 6 个滑块的数值覆盖更新选中的手势")
+        btn_update_preset.clicked.connect(self._on_update_hand_preset)
+        btn_new_preset = QPushButton("+ 新建手势")
+        btn_new_preset.setObjectName("btnSecondary")
+        btn_new_preset.clicked.connect(self._on_save_hand_preset)
+        btn_rename_preset = QPushButton("改名")
+        btn_rename_preset.setObjectName("btnSecondary")
+        btn_rename_preset.clicked.connect(self._on_rename_hand_preset)
+        btn_del_preset = QPushButton("删除")
+        btn_del_preset.setObjectName("btnDanger")
+        btn_del_preset.clicked.connect(self._on_delete_hand_preset)
+        preset_mgr_row.addWidget(btn_update_preset)
+        preset_mgr_row.addWidget(btn_new_preset)
+        preset_mgr_row.addWidget(btn_rename_preset)
+        preset_mgr_row.addWidget(btn_del_preset)
+        preset_mgr_row.addStretch()
+        v_roh.addLayout(preset_mgr_row)
+
+        finger_names = ["拇指弯", "食指", "中指", "无名指", "小指", "拇指旋"]
+        self.hand_spinboxes: List[QSpinBox] = []
+        self.hand_sliders: List[QSlider] = []
+        f_grid = QGridLayout()
+        f_grid.setHorizontalSpacing(10)
+        f_grid.setVerticalSpacing(5)
+        for idx, fname in enumerate(finger_names):
+            r_i = idx // 2
+            c_base = (idx % 2) * 3
+            sld = QSlider(Qt.Horizontal)
+            sld.setRange(0, 1000)
+            sld.setSingleStep(10)
+            sld.setPageStep(50)
+            sld.setValue(0)
+            spn = QSpinBox()
+            spn.setRange(0, 1000)
+            spn.setSingleStep(20)
+            spn.setValue(0)
+            spn.setFixedWidth(68)
+
+            sld.valueChanged.connect(spn.setValue)
+            spn.valueChanged.connect(sld.setValue)
+            sld.valueChanged.connect(self._on_hand_slider_changed)
+
+            self.hand_sliders.append(sld)
+            self.hand_spinboxes.append(spn)
+            f_grid.addWidget(QLabel(f"{fname}:"), r_i, c_base)
+            f_grid.addWidget(sld, r_i, c_base + 1)
+            f_grid.addWidget(spn, r_i, c_base + 2)
+        f_grid.setColumnStretch(1, 1)
+        f_grid.setColumnStretch(4, 1)
+        v_roh.addLayout(f_grid)
+
+        h_act_row = QHBoxLayout()
+        self.chk_hand_live = QCheckBox("拖动实时跟随")
+        self.chk_hand_live.setChecked(True)
+        btn_hand_exec = QPushButton("执行 6 指姿态 (0伸~1000弯)")
+        btn_hand_exec.setObjectName("btnSuccess")
+        btn_hand_exec.clicked.connect(self._on_execute_custom_hand_pose)
+        btn_hand_read = QPushButton("读取当前手势")
+        btn_hand_read.setObjectName("btnSecondary")
+        btn_hand_read.clicked.connect(self._on_read_hand_pose)
+        h_act_row.addWidget(self.chk_hand_live)
+        h_act_row.addWidget(btn_hand_exec, 1)
+        h_act_row.addWidget(btn_hand_read)
+        v_roh.addLayout(h_act_row)
+        self.ee_stack.addWidget(p_roh)
+
+        vl_arm.addWidget(self.ee_stack)
         left_col.addWidget(grp_arm)
+        self._reload_hand_preset_combo()
+        self._sync_end_effector_panel()
 
         # 录制模式切换卡（避免连续与路点两套控件同时堆砌）
         grp_rec = QGroupBox("2. 路径录制（连续采样 / 关键路点切换）")
@@ -555,12 +672,12 @@ class ControlWindow(QMainWindow):
         self.spn_wp_arm_speed.setRange(1, 100)
         self.spn_wp_arm_speed.setValue(self.config_mgr.config.arm.default_speed)
         wb1.addWidget(self.spn_wp_arm_speed)
-        btn_wp_add = QPushButton("+ 记录路点(臂+夹爪)")
+        btn_wp_add = QPushButton("+ 记录路点(臂+末端)")
         btn_wp_add.setObjectName("btnSuccess")
         btn_wp_add.clicked.connect(self._on_wp_add_joint)
-        self.chk_wp_with_gripper = QCheckBox("含夹爪")
+        self.chk_wp_with_gripper = QCheckBox("含末端")
         self.chk_wp_with_gripper.setChecked(True)
-        btn_wp_gp_pos = QPushButton("+ 仅夹爪")
+        btn_wp_gp_pos = QPushButton("+ 仅末端")
         btn_wp_gp_pos.setObjectName("btnSecondary")
         btn_wp_gp_pos.clicked.connect(self._on_wp_add_gripper_pos)
         self.spn_wp_wait = QDoubleSpinBox()
@@ -1163,6 +1280,164 @@ class ControlWindow(QMainWindow):
         else:
             QMessageBox.warning(self, "保存失败", msg)
 
+    def _sync_end_effector_panel(self) -> None:
+        arm_id = self._current_teach_arm_id()
+        drv = self.arm_mgr.get_arm(arm_id)
+        if drv.end_effector == EndEffectorType.OYMOTION_ROHAND:
+            self.ee_stack.setCurrentIndex(1)
+        else:
+            self.ee_stack.setCurrentIndex(0)
+
+    def _reload_hand_preset_combo(self, select_name: str = "") -> None:
+        cur = select_name or self.cmb_hand_preset.currentText()
+        self.cmb_hand_preset.blockSignals(True)
+        self.cmb_hand_preset.clear()
+        for name in self.config_mgr.config.arm.hand_presets.keys():
+            self.cmb_hand_preset.addItem(name)
+        idx = self.cmb_hand_preset.findText(cur)
+        if idx >= 0:
+            self.cmb_hand_preset.setCurrentIndex(idx)
+        self.cmb_hand_preset.blockSignals(False)
+        self._on_hand_preset_selected()
+
+    def _on_hand_preset_selected(self) -> None:
+        """选中手势时自动将其 6 指数值回填到滑块，便于直接查看和再次编辑（不主动触发实机运动）。"""
+        name = self.cmb_hand_preset.currentText()
+        pose = self.config_mgr.config.arm.hand_presets.get(name)
+        if pose and hasattr(self, "hand_sliders") and self.hand_sliders:
+            self._set_hand_ui_pose(pose)
+
+    def _current_hand_ui_pose(self) -> List[int]:
+        return [spn.value() for spn in self.hand_spinboxes]
+
+    def _set_hand_ui_pose(self, pose: List[int]) -> None:
+        self._hand_slider_suppress = True
+        try:
+            for spn, sld, val in zip(self.hand_spinboxes, self.hand_sliders, pose[:6]):
+                v = max(0, min(1000, int(val)))
+                spn.setValue(v)
+                sld.setValue(v)
+        finally:
+            self._hand_slider_suppress = False
+
+    def _on_hand_slider_changed(self, _val: int) -> None:
+        if self._hand_slider_suppress or not self.chk_hand_live.isChecked():
+            return
+        self._hand_follow_timer.start()
+
+    def _on_hand_slider_commit(self) -> None:
+        if self._hand_slider_suppress or not self.chk_hand_live.isChecked():
+            return
+        arm_id = self._current_teach_arm_id()
+        drv = self.arm_mgr.get_arm(arm_id)
+        if drv.end_effector != EndEffectorType.OYMOTION_ROHAND or not drv.is_connected:
+            return
+        pose = self._current_hand_ui_pose()
+        spd = self.spn_gp_speed.value()
+        frc = self.spn_gp_force.value()
+        # 后台非阻塞下发，保证滑块拖动绝对顺滑不卡顿
+        threading.Thread(
+            target=drv.set_hand_pose,
+            args=(pose, spd, frc, False),
+            daemon=True,
+        ).start()
+
+    def _execute_hand_pose(self, pose: List[int], label: str = "") -> None:
+        arm_id = self._current_teach_arm_id()
+        spd = self.spn_gp_speed.value()
+        frc = self.spn_gp_force.value()
+        self._set_hand_ui_pose(pose)
+        ok, msg = self.arm_mgr.get_arm(arm_id).set_hand_pose(pose, speed=spd, force=frc, block=False)
+        self._append_log(msg)
+        if ok and self.traj_mgr.is_continuous_recording:
+            _, imsg = self.traj_mgr.insert_recording_step(
+                TrajectoryStep(
+                    StepType.HAND_POSE.value,
+                    hand_pos=list(pose),
+                    hand_posture=label,
+                    speed=spd,
+                    force=frc,
+                    note=label or "灵巧手姿态",
+                )
+            )
+            self._append_log(imsg)
+
+    def _on_run_hand_preset(self) -> None:
+        name = self.cmb_hand_preset.currentText()
+        pose = self.config_mgr.config.arm.hand_presets.get(name)
+        if pose:
+            self._execute_hand_pose(pose, label=name)
+
+    def _on_execute_custom_hand_pose(self) -> None:
+        self._execute_hand_pose(self._current_hand_ui_pose(), label="自定义手势")
+
+    def _on_read_hand_pose(self) -> None:
+        arm_id = self._current_teach_arm_id()
+        ok, pose = self.arm_mgr.get_arm(arm_id).get_hand_pose()
+        if ok:
+            self._set_hand_ui_pose(pose)
+            self._append_log(f"已读取 {arm_id.display_name} 灵巧手当前姿态: {pose}")
+        else:
+            QMessageBox.warning(self, "读取灵巧手", "未能读取灵巧手当前姿态，请检查连接")
+
+    def _on_save_hand_preset(self) -> None:
+        name, ok = QInputDialog.getText(self, "新建手势预设", "请输入新手势名称（如：抓料杯2）：")
+        if not ok or not name.strip():
+            return
+        pname = name.strip()
+        if pname in self.config_mgr.config.arm.hand_presets:
+            if QMessageBox.question(self, "手势已存在", f"手势「{pname}」已存在，是否覆盖？") != QMessageBox.Yes:
+                return
+        pose = self._current_hand_ui_pose()
+        self.config_mgr.config.arm.hand_presets[pname] = pose
+        self.config_mgr.save()
+        self._reload_hand_preset_combo(select_name=pname)
+        self._append_log(f"已新建灵巧手预设手势「{pname}」: {pose}")
+
+    def _on_update_hand_preset(self) -> None:
+        name = self.cmb_hand_preset.currentText().strip()
+        if not name:
+            QMessageBox.information(self, "保存修改", "当前没有选中的手势，请先点击「+ 新建手势」")
+            return
+        pose = self._current_hand_ui_pose()
+        self.config_mgr.config.arm.hand_presets[name] = pose
+        self.config_mgr.save()
+        self._append_log(f"✓ 已更新手势「{name}」的参数为: {pose}")
+
+    def _on_rename_hand_preset(self) -> None:
+        old_name = self.cmb_hand_preset.currentText().strip()
+        if not old_name:
+            return
+        new_name, ok = QInputDialog.getText(self, "修改手势名称", "请输入新的手势名称：", text=old_name)
+        if not ok or not new_name.strip():
+            return
+        new_name = new_name.strip()
+        if new_name == old_name:
+            return
+        presets = self.config_mgr.config.arm.hand_presets
+        if new_name in presets:
+            QMessageBox.warning(self, "改名失败", f"手势名称「{new_name}」已存在，请换一个名称")
+            return
+        # 保持字典顺序替换键名
+        updated = {}
+        for k, v in presets.items():
+            updated[new_name if k == old_name else k] = v
+        self.config_mgr.config.arm.hand_presets = updated
+        self.config_mgr.save()
+        self._reload_hand_preset_combo(select_name=new_name)
+        self._append_log(f"已将手势「{old_name}」重命名为「{new_name}」")
+
+    def _on_delete_hand_preset(self) -> None:
+        name = self.cmb_hand_preset.currentText().strip()
+        if not name:
+            return
+        if QMessageBox.question(self, "删除手势", f"确认删除快捷手势「{name}」？") != QMessageBox.Yes:
+            return
+        self.config_mgr.config.arm.hand_presets.pop(name, None)
+        self.config_mgr.save()
+        self._reload_hand_preset_combo()
+        self._append_log(f"已删除灵巧手预设手势「{name}」")
+
     def _on_wp_add_joint(self) -> None:
         arm_id = self._current_teach_arm_id()
         drv = self.arm_mgr.get_arm(arm_id)
@@ -1172,14 +1447,19 @@ class ControlWindow(QMainWindow):
             return
 
         g_pos = None
+        h_pos = None
         g_spd = self.spn_gp_speed.value()
         g_frc = self.spn_gp_force.value()
         if self.chk_wp_with_gripper.isChecked():
-            g_ok, cur_pos = drv.get_gripper_position()
-            # 在线夹爪优先读取当前真实开合度（与滑块同步），未装夹爪则不写入夹爪动作
-            if g_ok:
-                g_pos = cur_pos
-                self.spn_gp_pos.setValue(cur_pos)
+            if drv.end_effector == EndEffectorType.OYMOTION_ROHAND:
+                h_ok, cur_h = drv.get_hand_pose()
+                h_pos = cur_h if h_ok else self._current_hand_ui_pose()
+                self._set_hand_ui_pose(h_pos)
+            elif drv.end_effector == EndEffectorType.ZHIXING_GRIPPER:
+                g_ok, cur_pos = drv.get_gripper_position()
+                if g_ok:
+                    g_pos = cur_pos
+                    self.spn_gp_pos.setValue(cur_pos)
 
         arm_spd = self.spn_wp_arm_speed.value()
         step = TrajectoryStep(
@@ -1190,13 +1470,16 @@ class ControlWindow(QMainWindow):
             gripper_pos=g_pos,
             gripper_speed=g_spd,
             gripper_force=g_frc,
+            hand_pos=h_pos,
         )
         self._wp_steps.append(step)
         j_str = str([round(j, 1) for j in joints])
-        if g_pos is not None:
+        if h_pos is not None:
+            self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 路点(臂速{arm_spd}%): {j_str} | 灵巧手:{h_pos}")
+        elif g_pos is not None:
             self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 路点(臂速{arm_spd}%): {j_str} | 夹爪:{g_pos} (速{g_spd}%,力{g_frc}%)")
         else:
-            self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 路点(臂速{arm_spd}%): {j_str} (无夹爪动作)")
+            self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 路点(臂速{arm_spd}%): {j_str} (无末端动作)")
 
     def _on_wp_add_gripper(self, st: StepType) -> None:
         spd = self.spn_gp_speed.value()
@@ -1208,9 +1491,23 @@ class ControlWindow(QMainWindow):
         self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] {label}")
 
     def _on_wp_add_gripper_pos(self) -> None:
-        pos = self.spn_gp_pos.value()
+        arm_id = self._current_teach_arm_id()
+        drv = self.arm_mgr.get_arm(arm_id)
         spd = self.spn_gp_speed.value()
         frc = self.spn_gp_force.value()
+        if drv.end_effector == EndEffectorType.OYMOTION_ROHAND:
+            pose = self._current_hand_ui_pose()
+            step = TrajectoryStep(
+                step_type=StepType.HAND_POSE.value,
+                hand_pos=pose,
+                speed=spd,
+                force=frc,
+                note="灵巧手姿态",
+            )
+            self._wp_steps.append(step)
+            self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 灵巧手姿态: {pose} (速{spd}%, 力{frc}%)")
+            return
+        pos = self.spn_gp_pos.value()
         step = TrajectoryStep(
             step_type=StepType.GRIPPER_POS.value,
             position=pos,

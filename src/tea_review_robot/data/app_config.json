@@ -4,13 +4,58 @@
     "arm1_port": 8080,
     "arm1_model": "RM65",
     "arm1_dof": 6,
+    "arm1_end_effector": "oymotion_rohand",
+    "arm1_rohand_slave_id": 2,
     "arm2_ip": "192.168.1.19",
     "arm2_port": 8080,
     "arm2_model": "RM75",
     "arm2_dof": 7,
+    "arm2_end_effector": "zhixing_gripper",
     "default_speed": 25,
     "gripper_speed": 500,
     "gripper_force": 300,
+    "hand_presets": {
+      "全张开": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "捏取料杯": [
+        550,
+        620,
+        580,
+        200,
+        150,
+        750
+      ],
+      "握持茶杯": [
+        520,
+        680,
+        700,
+        680,
+        650,
+        820
+      ],
+      "轻放松手": [
+        150,
+        150,
+        150,
+        150,
+        150,
+        500
+      ],
+      "抓茶球": [
+        287,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
     "mock_mode": false
   },
   "camera": {

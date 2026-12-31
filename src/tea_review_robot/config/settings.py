@@ -17,13 +17,24 @@ class ArmConfig:
     arm1_port: int = 8080
     arm1_model: str = "RM65"
     arm1_dof: int = 6
+    arm1_end_effector: str = "oymotion_rohand"   # RM65 末端：傲意灵巧手 RH-A001
+    arm1_rohand_slave_id: int = 2                # 傲意灵巧手默认 Modbus 从站 ID
     arm2_ip: str = "192.168.1.19"
     arm2_port: int = 8080
     arm2_model: str = "RM75"
     arm2_dof: int = 7
+    arm2_end_effector: str = "zhixing_gripper"   # RM75 末端：知行夹爪
     default_speed: int = 25          # 默认关节运动速度百分比 (1-100)
     gripper_speed: int = 500         # 知行夹爪默认速度 (1-1000)
     gripper_force: int = 300         # 知行夹爪默认力度 (1-1000)
+    hand_presets: Dict[str, List[int]] = field(
+        default_factory=lambda: {
+            "全张开": [0, 0, 0, 0, 0, 0],
+            "捏取料杯": [550, 620, 580, 200, 150, 750],
+            "握持茶杯": [520, 680, 700, 680, 650, 820],
+            "轻放松手": [150, 150, 150, 150, 150, 500],
+        }
+    )
     mock_mode: bool = True           # 无实机时默认可开启模拟模式，连接实机时关闭
 
 

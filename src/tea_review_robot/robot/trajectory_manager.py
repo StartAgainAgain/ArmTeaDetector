@@ -10,6 +10,7 @@ import time
 
 from tea_review_robot.config.models import (
     ArmId,
+    EndEffectorType,
     OperationSlot,
     StepType,
     Trajectory,
@@ -176,10 +177,19 @@ class TrajectoryManager:
         if not ok or len(joints) != arm_id.dof:
             return False, f"读取 {arm_id.display_name} 当前关节角失败，请确认已连接"
 
-        grip_ok, grip_pos = drv.get_gripper_position()
-        grip_note = "（未检测到夹爪，仅记录关节角）"
-        if grip_ok:
-            grip_note = f" | 初始夹爪开合度: {grip_pos}"
+        ee_note = "（未检测到末端，仅记录关节角）"
+        grip_pos = None
+        hand_pos = None
+        if drv.end_effector == EndEffectorType.OYMOTION_ROHAND:
+            h_ok, h_pose = drv.get_hand_pose()
+            if h_ok:
+                hand_pos = h_pose
+                ee_note = f" | 初始灵巧手姿态: {h_pose}"
+        elif drv.end_effector == EndEffectorType.ZHIXING_GRIPPER:
+            g_ok, g_pos = drv.get_gripper_position()
+            if g_ok:
+                grip_pos = g_pos
+                ee_note = f" | 初始夹爪开合度: {g_pos}"
 
         steps = [
             TrajectoryStep(
@@ -187,9 +197,10 @@ class TrajectoryManager:
                 joints=joints,
                 speed=self.arm_manager.arm_cfg.default_speed,
                 note="初始位置",
-                gripper_pos=grip_pos if grip_ok else None,
+                gripper_pos=grip_pos,
                 gripper_speed=gripper_speed,
                 gripper_force=gripper_force,
+                hand_pos=hand_pos,
             )
         ]
 
@@ -200,12 +211,12 @@ class TrajectoryManager:
             dof=arm_id.dof,
             mode=TrajectoryMode.WAYPOINT.value,
             steps=steps,
-            description=f"{arm_id.display_name} 初始位置（含夹爪）",
+            description=f"{arm_id.display_name} 初始位置（含末端）",
         )
         self.save_trajectory(traj)
         slot = OperationSlot.ARM1_HOME if arm_id == ArmId.ARM1_RM65 else OperationSlot.ARM2_HOME
         self.bind_operation(slot, traj_name, sample_id=self.GLOBAL_KEY)
-        return True, f"已设置 {arm_id.display_name} 初始位置: {joints}{grip_note}"
+        return True, f"已设置 {arm_id.display_name} 初始位置: {joints}{ee_note}"
 
     def clear_home_position(self, arm_id: ArmId) -> Tuple[bool, str]:
         slot = OperationSlot.ARM1_HOME if arm_id == ArmId.ARM1_RM65 else OperationSlot.ARM2_HOME
@@ -283,7 +294,12 @@ class TrajectoryManager:
                 1
                 for s in self._rec_steps
                 if s.step_type
-                in (StepType.GRIPPER_PICK.value, StepType.GRIPPER_RELEASE.value, StepType.GRIPPER_POS.value)
+                in (
+                    StepType.GRIPPER_PICK.value,
+                    StepType.GRIPPER_RELEASE.value,
+                    StepType.GRIPPER_POS.value,
+                    StepType.HAND_POSE.value,
+                )
             )
             return total, grip_cnt
 
@@ -449,8 +465,19 @@ class TrajectoryManager:
                 # 1) 先等待机械臂完全运动到位
                 ok, msg = drv.move_j(step.joints, speed=step.speed or default_speed, block=True)
                 moved_to_start = True
-                # 2) 若该一体化路点带有夹爪开合度，再严格阻塞等待夹爪彻底到位后才进入下一路点
-                if ok and step.gripper_pos is not None:
+                # 2) 若该一体化路点带有灵巧手姿态或夹爪开合度，再严格阻塞等待末端彻底到位
+                if ok and step.hand_pos is not None:
+                    if stop_event is not None and stop_event.is_set():
+                        drv.stop_motion()
+                        return False, f"轨迹「{name}」已被急停/中止"
+                    ok, msg = drv.set_hand_pose(
+                        positions=step.hand_pos,
+                        speed=step.gripper_speed or 50,
+                        force=step.gripper_force or 50,
+                        block=True,
+                        stop_event=stop_event,
+                    )
+                elif ok and step.gripper_pos is not None:
                     if stop_event is not None and stop_event.is_set():
                         drv.stop_motion()
                         return False, f"轨迹「{name}」已被急停/中止"
@@ -493,6 +520,14 @@ class TrajectoryManager:
                     position=step.position,
                     speed=step.speed or 50,
                     force=step.force or 40,
+                    block=True,
+                    stop_event=stop_event,
+                )
+            elif st == StepType.HAND_POSE.value:
+                ok, msg = drv.set_hand_pose(
+                    positions=step.hand_pos or [0, 0, 0, 0, 0, 0],
+                    speed=step.speed or 50,
+                    force=step.force or 50,
                     block=True,
                     stop_event=stop_event,
                 )
