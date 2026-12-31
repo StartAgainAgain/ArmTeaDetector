@@ -5,14 +5,69 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 import glob
+import os
 import sys
 import threading
 import time
+
+if sys.platform.startswith("win"):
+    # 禁用 Windows MSMF 硬件转码探测，防止回退 CAP_MSMF 时单路卡顿 15~30 秒
+    os.environ.setdefault("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0")
+
 import cv2
 import numpy as np
 
 from tea_review_robot.config.models import CameraRole
 from tea_review_robot.config.settings import CameraConfig
+
+# Windows 下 DirectShow COM 初始化并发易竞争导致部分相机失败/慢开，用全局锁串行化打开阶段
+_USB_OPEN_LOCK = threading.Lock()
+
+
+def _probe_first_frame(cap: cv2.VideoCapture, retries: int = 3) -> Optional[np.ndarray]:
+    """验证刚打开的相机确实能读出有效帧，避免接受 isOpened()==True 但 read() 永久报错的僵尸句柄。"""
+    for _ in range(retries):
+        ok, frame = cap.read()
+        if ok and frame is not None and frame.size > 0:
+            return frame
+        time.sleep(0.05)
+    return None
+
+
+def _open_windows_usb_capture(
+    src: int | str, width: int, height: int, fps: int
+) -> Tuple[Optional[cv2.VideoCapture], Optional[np.ndarray]]:
+    """Windows 下串行化并以 MJPG 参数一次性通过 CAP_DSHOW 打开 USB 摄像头。
+
+    注意：严禁将 DirectShow 扫描出的索引回退给 CAP_MSMF，因为 Windows 下 DSHOW 与 MSMF
+    的设备索引顺序不一致，且 MSMF FrameServer 允许共享打开已被占用的 D405/其它 USB 相机，
+    会导致画面串台、交替闪烁。
+    """
+    mjpg = cv2.VideoWriter_fourcc(*"MJPG")
+    params = [
+        cv2.CAP_PROP_FOURCC, mjpg,
+        cv2.CAP_PROP_FRAME_WIDTH, int(width),
+        cv2.CAP_PROP_FRAME_HEIGHT, int(height),
+        cv2.CAP_PROP_FPS, int(fps),
+    ]
+    with _USB_OPEN_LOCK:
+        for attempt in range(3):
+            for use_params in (True, False):
+                cap = cv2.VideoCapture(src, cv2.CAP_DSHOW, params) if use_params else cv2.VideoCapture(src, cv2.CAP_DSHOW)
+                if cap.isOpened():
+                    if not use_params:
+                        cap.set(cv2.CAP_PROP_FOURCC, mjpg)
+                        cap.set(cv2.CAP_PROP_FRAME_WIDTH, int(width))
+                        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, int(height))
+                        cap.set(cv2.CAP_PROP_FPS, int(fps))
+                    frame = _probe_first_frame(cap, retries=3)
+                    if frame is not None:
+                        time.sleep(0.15)
+                        return cap, frame
+                cap.release()
+            if attempt < 2:
+                time.sleep(0.35)
+    return None, None
 
 
 def list_connected_d405_devices() -> List[Dict[str, str]]:
@@ -58,19 +113,31 @@ def _list_windows_usb_cameras() -> List[Dict[str, str]]:
         if "realsense" in lower_name or "intel(r) realsense" in lower_name:
             continue
 
-        cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
-        if not cap.isOpened():
+        mjpg = cv2.VideoWriter_fourcc(*"MJPG")
+        params = [
+            cv2.CAP_PROP_FOURCC, mjpg,
+            cv2.CAP_PROP_FRAME_WIDTH, 640,
+            cv2.CAP_PROP_FRAME_HEIGHT, 480,
+            cv2.CAP_PROP_FPS, 15,
+        ]
+        with _USB_OPEN_LOCK:
+            cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW, params)
+            if not cap.isOpened():
+                cap.release()
+                cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
+                if cap.isOpened():
+                    cap.set(cv2.CAP_PROP_FOURCC, mjpg)
+                    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+                    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+            if not cap.isOpened():
+                cap.release()
+                consecutive_miss += 1
+                if not dshow_names and idx >= 4 and consecutive_miss >= 4:
+                    break
+                continue
+            consecutive_miss = 0
+            ok, frame = cap.read()
             cap.release()
-            consecutive_miss += 1
-            if not dshow_names and idx >= 4 and consecutive_miss >= 4:
-                break
-            continue
-        consecutive_miss = 0
-        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-        ok, frame = cap.read()
-        cap.release()
         if ok and frame is not None and frame.size > 0:
             devices.append({"device": str(idx), "name": hw_name or f"USB Camera #{idx}"})
     return devices
@@ -312,22 +379,49 @@ class SingleCameraWorker:
 
         src = int(dev_str) if dev_str.isdigit() else dev_str
         if is_win:
-            cap = cv2.VideoCapture(src, cv2.CAP_DSHOW)
-            if not cap.isOpened():
-                cap.release()
-                cap = cv2.VideoCapture(src, cv2.CAP_MSMF)
-            if not cap.isOpened():
-                cap.release()
-                cap = cv2.VideoCapture(src)
-        else:
-            cap = cv2.VideoCapture(src, cv2.CAP_V4L2)
-            if not cap.isOpened():
-                cap = cv2.VideoCapture(src)
+            # Windows 下支持自动重连：首开失败或连续断流时释放句柄并重新以 DSHOW 打开
+            while not self._stop_event.is_set():
+                cap, first_frame = _open_windows_usb_capture(src, self.cfg.width, self.cfg.height, self.cfg.fps)
+                if cap is None or first_frame is None:
+                    self._connected = False
+                    self._status_msg = f"USB 重连中 ({dev_str})"
+                    self._stop_event.wait(1.0)
+                    continue
+
+                with self._lock:
+                    self._latest_frame = first_frame.copy()
+                self._is_mock = False
+                self._connected = True
+                self._status_msg = f"USB 已连接 ({dev_str})"
+                fail_cnt = 0
+
+                try:
+                    while not self._stop_event.is_set():
+                        ok, frame = cap.read()
+                        if ok and frame is not None and frame.size > 0:
+                            fail_cnt = 0
+                            with self._lock:
+                                self._latest_frame = frame.copy()
+                        else:
+                            fail_cnt += 1
+                            if fail_cnt >= 15:
+                                self._status_msg = f"USB 断流重连中 ({dev_str})"
+                                break
+                            self._stop_event.wait(0.05)
+                finally:
+                    cap.release()
+                    self._connected = False
+                if not self._stop_event.is_set():
+                    self._stop_event.wait(0.5)
+            return
+
+        cap = cv2.VideoCapture(src, cv2.CAP_V4L2)
+        if not cap.isOpened():
+            cap = cv2.VideoCapture(src)
         if not cap.isOpened():
             self._connected = False
             self._status_msg = f"USB 相机打开失败 ({dev_str})"
             return
-
         # 启用 MJPG 以保障 4 路 USB 摄像头同开时不占满 USB 总线带宽
         cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, int(self.cfg.width))
@@ -346,9 +440,9 @@ class SingleCameraWorker:
                 if ok and frame is not None and frame.size > 0:
                     with self._lock:
                         self._latest_frame = frame.copy()
+                    self._stop_event.wait(interval * 0.5)
                 else:
-                    self._stop_event.wait(0.1)
-                self._stop_event.wait(interval * 0.5)
+                    self._stop_event.wait(0.05)
         finally:
             cap.release()
             self._connected = False
