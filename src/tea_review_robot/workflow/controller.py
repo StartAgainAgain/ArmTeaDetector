@@ -54,7 +54,7 @@ class WorkflowStage(str, Enum):
             WorkflowStage.CONFIRM_RAW_IMAGE: "2. 原茶图像确认（确认 / 重拍）",
             WorkflowStage.ASK_FEED_TEA: "3. 是否投茶？",
             WorkflowStage.ARM1_RUNNING: "4. 机械臂1 (RM65) 识码 / 投茶 / 放交界处 / 回初始位",
-            WorkflowStage.ARM2_WATER_RUNNING: "5. 机械臂2 (RM75) 放至热水器 / 点击取水",
+            WorkflowStage.ARM2_WATER_RUNNING: "5. 机械臂2 (RM75) 放至热水器 / 机械臂1 (RM65) 点击取水",
             WorkflowStage.WAIT_WATER: "6. 等待取水结束",
             WorkflowStage.ARM2_STEEP_RUNNING: "7. 机械臂2 (RM75) 移杯至静泡区",
             WorkflowStage.WAIT_STEEP: "8. 静泡计时中",
@@ -358,7 +358,7 @@ class WorkflowController(QObject):
             OperationSlot.ARM1_FEED,
             OperationSlot.ARM1_HANDOVER,
             OperationSlot.ARM2_TO_HEATER,
-            OperationSlot.ARM2_PRESS_WATER,
+            OperationSlot.ARM1_PRESS_WATER,
             OperationSlot.ARM2_TO_STEEP,
             OperationSlot.ARM2_TO_OBSERVE,
         ]
@@ -451,7 +451,7 @@ class WorkflowController(QObject):
             if not ok:
                 raise RuntimeError(msg)
 
-            # --- 阶段 2：机械臂 2 (RM75) 放到热水器 -> 点击热水器取水 ---
+            # --- 阶段 2：机械臂 2 (RM75) 放到热水器 -> 机械臂 1 (RM65) 点击热水器取水 ---
             self._set_stage(WorkflowStage.ARM2_WATER_RUNNING)
             ok, msg = self.traj_mgr.execute_operation(
                 OperationSlot.ARM2_TO_HEATER, sample_id, self._stop_event, self._log
@@ -460,11 +460,18 @@ class WorkflowController(QObject):
                 raise RuntimeError(msg)
 
             ok, msg = self.traj_mgr.execute_operation(
-                OperationSlot.ARM2_PRESS_WATER, sample_id, self._stop_event, self._log
+                OperationSlot.ARM1_PRESS_WATER, sample_id, self._stop_event, self._log
             )
             if not ok:
                 raise RuntimeError(msg)
             rec.timestamps["water_start"] = time.time()
+
+            # 1号臂点击取水后自动回初始位（让出空间，避免与2号臂后续取杯干涉）
+            ok, msg = self.traj_mgr.execute_operation(
+                OperationSlot.ARM1_HOME, TrajectoryManager.GLOBAL_KEY, self._stop_event, self._log
+            )
+            if not ok:
+                raise RuntimeError(msg)
 
             # --- 阶段 3：等待取水结束（默认 2 分钟）---
             self._set_stage(WorkflowStage.WAIT_WATER)
@@ -671,13 +678,13 @@ class WorkflowController(QObject):
                 ],
             ),
             (
-                OperationSlot.ARM2_PRESS_WATER,
-                "演示_臂2点击取水",
-                ArmId.ARM2_RM75,
+                OperationSlot.ARM1_PRESS_WATER,
+                "演示_臂1点击取水",
+                ArmId.ARM1_RM65,
                 [
-                    TrajectoryStep(StepType.JOINT_MOVE.value, joints=[-5.0, 15.0, 0.0, 50.0, 0.0, 40.0, 0.0], note="按压取水键"),
+                    TrajectoryStep(StepType.JOINT_MOVE.value, joints=[-5.0, 15.0, 50.0, 0.0, 40.0, 0.0], note="按压取水键"),
                     TrajectoryStep(StepType.WAIT.value, duration=0.3, note="按键保持"),
-                    TrajectoryStep(StepType.JOINT_MOVE.value, joints=[-5.0, 10.0, 0.0, 40.0, 0.0, 30.0, 0.0], note="退位"),
+                    TrajectoryStep(StepType.JOINT_MOVE.value, joints=[-5.0, 10.0, 40.0, 0.0, 30.0, 0.0], note="退位"),
                 ],
             ),
             (

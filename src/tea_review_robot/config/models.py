@@ -84,7 +84,7 @@ class OperationSlot(str, Enum):
     ARM1_FEED = "arm1_feed"            # 1号臂投茶路径 (含手部动作)
     ARM1_HANDOVER = "arm1_handover"    # 1号臂取茶杯放置到交界处 (含手部动作)
     ARM2_TO_HEATER = "arm2_to_heater"  # 2号臂放置茶杯到热水器 (含手部动作)
-    ARM2_PRESS_WATER = "arm2_press_water"  # 2号臂点击热水器取水
+    ARM1_PRESS_WATER = "arm1_press_water"  # 1号臂点击热水器取水
     ARM2_TO_STEEP = "arm2_to_steep"    # 2号臂取茶杯放置到静泡区 (含手部动作)
     ARM2_TO_OBSERVE = "arm2_to_observe"  # 2号臂取茶杯从静泡区放置到观察区 (含手部动作)
 
@@ -97,7 +97,7 @@ class OperationSlot(str, Enum):
             OperationSlot.ARM1_FEED: "机械臂1 投茶路径 (含夹爪)",
             OperationSlot.ARM1_HANDOVER: "机械臂1 取杯放至交界处 (含夹爪)",
             OperationSlot.ARM2_TO_HEATER: "机械臂2 放杯至热水器 (含夹爪)",
-            OperationSlot.ARM2_PRESS_WATER: "机械臂2 点击热水器取水",
+            OperationSlot.ARM1_PRESS_WATER: "机械臂1 点击热水器取水",
             OperationSlot.ARM2_TO_STEEP: "机械臂2 放杯至静泡区 (含夹爪)",
             OperationSlot.ARM2_TO_OBSERVE: "机械臂2 放杯至观察区 (含夹爪)",
         }

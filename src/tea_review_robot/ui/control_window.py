@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Dict, List
+import copy
 import threading
 import time
 
@@ -691,7 +692,41 @@ class ControlWindow(QMainWindow):
         vw.addLayout(wb1)
 
         self.lst_wp_steps = QListWidget()
+        self.lst_wp_steps.itemDoubleClicked.connect(lambda _item: self._on_wp_edit_step_param())
         vw.addWidget(self.lst_wp_steps, 1)
+
+        wb_edit = QHBoxLayout()
+        wb_edit.setSpacing(6)
+        btn_wp_goto = QPushButton("▶ 到该点")
+        btn_wp_goto.setObjectName("btnSuccess")
+        btn_wp_goto.setToolTip("单独执行选中的这一步，便于移动到旧点位后拖动微调")
+        btn_wp_goto.clicked.connect(self._on_wp_goto_step)
+        btn_wp_replace = QPushButton("↻ 覆盖此步")
+        btn_wp_replace.setObjectName("btnWarning")
+        btn_wp_replace.setToolTip("用当前机械臂位置与末端姿态覆盖选中的步骤")
+        btn_wp_replace.clicked.connect(self._on_wp_replace_step)
+        btn_wp_insert = QPushButton("＋ 下方插入")
+        btn_wp_insert.setObjectName("btnSecondary")
+        btn_wp_insert.setToolTip("在当前选中步骤之后插入一条新路点")
+        btn_wp_insert.clicked.connect(self._on_wp_insert_joint)
+        btn_wp_up = QPushButton("↑")
+        btn_wp_up.setObjectName("btnSecondary")
+        btn_wp_up.setFixedWidth(34)
+        btn_wp_up.setToolTip("上移选中步骤")
+        btn_wp_up.clicked.connect(lambda: self._on_wp_move_step(-1))
+        btn_wp_down = QPushButton("↓")
+        btn_wp_down.setObjectName("btnSecondary")
+        btn_wp_down.setFixedWidth(34)
+        btn_wp_down.setToolTip("下移选中步骤")
+        btn_wp_down.clicked.connect(lambda: self._on_wp_move_step(1))
+        btn_wp_param = QPushButton("改参数")
+        btn_wp_param.setObjectName("btnSecondary")
+        btn_wp_param.setToolTip("微调选中步骤的臂速 / 等待时长 / 夹爪开合度（也可双击步骤）")
+        btn_wp_param.clicked.connect(self._on_wp_edit_step_param)
+        for item in (btn_wp_goto, btn_wp_replace, btn_wp_insert, btn_wp_up, btn_wp_down, btn_wp_param):
+            wb_edit.addWidget(item)
+        wb_edit.addStretch()
+        vw.addLayout(wb_edit)
 
         wb2 = QHBoxLayout()
         self.edt_wp_name = QLineEdit()
@@ -757,9 +792,13 @@ class ControlWindow(QMainWindow):
         self.tbl_trajs.setEditTriggers(QTableWidget.NoEditTriggers)
         self.tbl_trajs.verticalHeader().setVisible(False)
         self.tbl_trajs.setAlternatingRowColors(True)
+        self.tbl_trajs.itemDoubleClicked.connect(lambda _item: self._on_edit_selected_traj())
         vl.addWidget(self.tbl_trajs, 1)
 
         l_btns = QHBoxLayout()
+        btn_edit_traj = QPushButton("✎ 编辑轨迹")
+        btn_edit_traj.setToolTip("将选中轨迹加载到左侧路点编辑器进行点位微调（也可双击轨迹行）")
+        btn_edit_traj.clicked.connect(self._on_edit_selected_traj)
         btn_test_traj = QPushButton("▶ 试运行选中轨迹")
         btn_test_traj.setObjectName("btnSuccess")
         btn_test_traj.clicked.connect(self._on_test_selected_traj)
@@ -775,6 +814,7 @@ class ControlWindow(QMainWindow):
         btn_demo_traj = QPushButton("生成演示路径")
         btn_demo_traj.setObjectName("btnWarning")
         btn_demo_traj.clicked.connect(self._on_create_demo_trajs)
+        l_btns.addWidget(btn_edit_traj)
         l_btns.addWidget(btn_test_traj)
         l_btns.addWidget(btn_speed_traj)
         l_btns.addWidget(btn_rename_traj)
@@ -1024,7 +1064,7 @@ class ControlWindow(QMainWindow):
             WorkflowStage.CONFIRM_RAW_IMAGE: "请在大屏或预览中核对刚拍摄的原茶图像及颗粒分割效果。",
             WorkflowStage.ASK_FEED_TEA: "确认交界区与双臂运动范围内无障碍后，点击启动双臂自动制样。",
             WorkflowStage.ARM1_RUNNING: "1 号臂 (RM65) 正在执行：识码 → 投茶 → 放至交界处 → 回初始位。",
-            WorkflowStage.ARM2_WATER_RUNNING: "2 号臂 (RM75) 正在执行：移杯至热水器 → 点击热水器取水。",
+            WorkflowStage.ARM2_WATER_RUNNING: "2 号臂 (RM75) 移杯至热水器 → 1 号臂 (RM65) 点击热水器取水。",
             WorkflowStage.WAIT_WATER: "等待定量热水器取水完成，演示调试时可点击「跳过当前等待」。",
             WorkflowStage.ARM2_STEEP_RUNNING: "2 号臂 (RM75) 正在将茶杯移至静泡区。",
             WorkflowStage.WAIT_STEEP: "茶样静泡计时中，演示调试时可点击「跳过当前等待」。",
@@ -1438,13 +1478,47 @@ class ControlWindow(QMainWindow):
         self._reload_hand_preset_combo()
         self._append_log(f"已删除灵巧手预设手势「{name}」")
 
-    def _on_wp_add_joint(self) -> None:
+    def _format_wp_step(self, idx: int, step: TrajectoryStep) -> str:
+        st = step.step_type
+        if st == StepType.JOINT_MOVE.value:
+            j_str = str([round(float(j), 1) for j in step.joints])
+            if step.hand_pos is not None:
+                return f"[{idx}] 路点(臂速{step.speed}%): {j_str} | 灵巧手:{step.hand_pos}"
+            if step.gripper_pos is not None:
+                return (
+                    f"[{idx}] 路点(臂速{step.speed}%): {j_str} | "
+                    f"夹爪:{step.gripper_pos} (速{step.gripper_speed}%,力{step.gripper_force}%)"
+                )
+            return f"[{idx}] 路点(臂速{step.speed}%): {j_str} (无末端动作)"
+        if st == StepType.JOINT_CANFD.value:
+            j_str = str([round(float(j), 1) for j in step.joints])
+            return f"[{idx}] 连续点({step.duration:.2f}s): {j_str}"
+        if st == StepType.HAND_POSE.value:
+            return f"[{idx}] 灵巧手姿态: {step.hand_pos} (速{step.speed}%, 力{step.force}%)"
+        if st == StepType.GRIPPER_POS.value:
+            return f"[{idx}] 夹爪开合度: {step.position} (速度{step.speed}%, 力度{step.force}%)"
+        if st == StepType.GRIPPER_PICK.value:
+            return f"[{idx}] 夹爪夹紧 (速{step.speed}%, 力{step.force}%)"
+        if st == StepType.GRIPPER_RELEASE.value:
+            return f"[{idx}] 夹爪松开 (速{step.speed}%)"
+        if st == StepType.WAIT.value:
+            return f"[{idx}] 等待 {step.duration} 秒"
+        return f"[{idx}] {st}"
+
+    def _refresh_wp_list(self, select_row: int = -1) -> None:
+        self.lst_wp_steps.clear()
+        for i, step in enumerate(self._wp_steps, start=1):
+            self.lst_wp_steps.addItem(self._format_wp_step(i, step))
+        if 0 <= select_row < len(self._wp_steps):
+            self.lst_wp_steps.setCurrentRow(select_row)
+
+    def _capture_current_joint_step(self, note: str = "") -> TrajectoryStep | None:
         arm_id = self._current_teach_arm_id()
         drv = self.arm_mgr.get_arm(arm_id)
         ok, joints = drv.get_joint_degrees()
         if not ok:
             QMessageBox.warning(self, "记录路点", f"无法读取 {arm_id.display_name} 关节角，请先连接机械臂")
-            return
+            return None
 
         g_pos = None
         h_pos = None
@@ -1462,24 +1536,192 @@ class ControlWindow(QMainWindow):
                     self.spn_gp_pos.setValue(cur_pos)
 
         arm_spd = self.spn_wp_arm_speed.value()
-        step = TrajectoryStep(
+        return TrajectoryStep(
             step_type=StepType.JOINT_MOVE.value,
             joints=joints,
             speed=arm_spd,
-            note=f"路点{len(self._wp_steps) + 1}",
+            note=note or f"路点{len(self._wp_steps) + 1}",
             gripper_pos=g_pos,
             gripper_speed=g_spd,
             gripper_force=g_frc,
             hand_pos=h_pos,
         )
+
+    def _on_wp_add_joint(self) -> None:
+        step = self._capture_current_joint_step()
+        if step is None:
+            return
         self._wp_steps.append(step)
-        j_str = str([round(j, 1) for j in joints])
-        if h_pos is not None:
-            self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 路点(臂速{arm_spd}%): {j_str} | 灵巧手:{h_pos}")
-        elif g_pos is not None:
-            self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 路点(臂速{arm_spd}%): {j_str} | 夹爪:{g_pos} (速{g_spd}%,力{g_frc}%)")
+        self._refresh_wp_list(select_row=len(self._wp_steps) - 1)
+
+    def _on_wp_insert_joint(self) -> None:
+        step = self._capture_current_joint_step()
+        if step is None:
+            return
+        row = self.lst_wp_steps.currentRow()
+        insert_idx = row + 1 if 0 <= row < len(self._wp_steps) else len(self._wp_steps)
+        self._wp_steps.insert(insert_idx, step)
+        self._refresh_wp_list(select_row=insert_idx)
+        self._append_log(f"已在第 {insert_idx + 1} 步插入新路点")
+
+    def _on_wp_replace_step(self) -> None:
+        row = self.lst_wp_steps.currentRow()
+        if not (0 <= row < len(self._wp_steps)):
+            QMessageBox.information(self, "覆盖步骤", "请先在左侧路点列表中选中要修改的步骤")
+            return
+        old = self._wp_steps[row]
+        if old.step_type == StepType.WAIT.value:
+            sec = round(self.spn_wp_wait.value(), 2)
+            self._wp_steps[row] = TrajectoryStep(step_type=StepType.WAIT.value, duration=sec, note=old.note)
+            self._refresh_wp_list(select_row=row)
+            self._append_log(f"已更新第 {row + 1} 步为等待 {sec} 秒")
+            return
+        if old.step_type in (StepType.HAND_POSE.value, StepType.GRIPPER_POS.value, StepType.GRIPPER_PICK.value, StepType.GRIPPER_RELEASE.value):
+            arm_id = self._current_teach_arm_id()
+            drv = self.arm_mgr.get_arm(arm_id)
+            spd = self.spn_gp_speed.value()
+            frc = self.spn_gp_force.value()
+            if drv.end_effector == EndEffectorType.OYMOTION_ROHAND:
+                pose = self._current_hand_ui_pose()
+                self._wp_steps[row] = TrajectoryStep(
+                    step_type=StepType.HAND_POSE.value,
+                    hand_pos=pose,
+                    speed=spd,
+                    force=frc,
+                    note=old.note or "灵巧手姿态",
+                )
+            else:
+                pos = self.spn_gp_pos.value()
+                self._wp_steps[row] = TrajectoryStep(
+                    step_type=StepType.GRIPPER_POS.value,
+                    position=pos,
+                    speed=spd,
+                    force=frc,
+                    note=old.note or f"开合度{pos}",
+                )
+            self._refresh_wp_list(select_row=row)
+            self._append_log(f"已用当前末端参数覆盖第 {row + 1} 步")
+            return
+
+        new_step = self._capture_current_joint_step(note=old.note)
+        if new_step is None:
+            return
+        self._wp_steps[row] = new_step
+        self._refresh_wp_list(select_row=row)
+        self._append_log(f"已用当前机械臂位置与末端姿态覆盖第 {row + 1} 步")
+
+    def _on_wp_move_step(self, delta: int) -> None:
+        row = self.lst_wp_steps.currentRow()
+        target = row + delta
+        if not (0 <= row < len(self._wp_steps) and 0 <= target < len(self._wp_steps)):
+            return
+        self._wp_steps[row], self._wp_steps[target] = self._wp_steps[target], self._wp_steps[row]
+        self._refresh_wp_list(select_row=target)
+
+    def _on_wp_edit_step_param(self) -> None:
+        row = self.lst_wp_steps.currentRow()
+        if not (0 <= row < len(self._wp_steps)):
+            QMessageBox.information(self, "修改参数", "请先选中要修改参数的步骤")
+            return
+        step = self._wp_steps[row]
+        if step.step_type == StepType.JOINT_MOVE.value:
+            new_spd, ok = QInputDialog.getInt(
+                self,
+                f"修改第 {row + 1} 步臂速",
+                "机械臂运动速度百分比（1~100%）：",
+                int(step.speed or self.config_mgr.config.arm.default_speed),
+                1,
+                100,
+                1,
+            )
+            if ok:
+                step.speed = new_spd
+                self._refresh_wp_list(select_row=row)
+        elif step.step_type == StepType.WAIT.value:
+            new_sec, ok = QInputDialog.getDouble(
+                self,
+                f"修改第 {row + 1} 步等待时长",
+                "等待秒数（0.1~60.0 秒）：",
+                float(step.duration or 0.5),
+                0.1,
+                60.0,
+                2,
+            )
+            if ok:
+                step.duration = round(new_sec, 2)
+                self._refresh_wp_list(select_row=row)
+        elif step.step_type == StepType.GRIPPER_POS.value:
+            new_pos, ok = QInputDialog.getInt(
+                self,
+                f"修改第 {row + 1} 步夹爪开合度",
+                "目标开合度（0=全闭 ~ 1000=全开）：",
+                int(step.position),
+                0,
+                1000,
+                10,
+            )
+            if ok:
+                step.position = new_pos
+                self._refresh_wp_list(select_row=row)
         else:
-            self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 路点(臂速{arm_spd}%): {j_str} (无末端动作)")
+            QMessageBox.information(
+                self,
+                "修改参数",
+                "该类型步骤请先在上方调整机械臂/末端姿态后，点击「↻ 覆盖此步」更新。",
+            )
+
+    def _on_wp_goto_step(self) -> None:
+        row = self.lst_wp_steps.currentRow()
+        if not (0 <= row < len(self._wp_steps)):
+            QMessageBox.information(self, "单步到达", "请先在左侧路点列表中选中要到达的步骤")
+            return
+        step = copy.deepcopy(self._wp_steps[row])
+        arm_id = self._current_teach_arm_id()
+        drv = self.arm_mgr.get_arm(arm_id)
+        if not drv.is_connected:
+            QMessageBox.warning(self, "单步到达", f"{arm_id.display_name} 未连接")
+            return
+
+        def _run_one():
+            if drv.is_drag_teaching:
+                drv.stop_drag_teach()
+            st = step.step_type
+            ok, msg = True, ""
+            if st in (StepType.JOINT_MOVE.value, StepType.JOINT_CANFD.value):
+                spd = step.speed or self.config_mgr.config.arm.default_speed
+                ok, msg = drv.move_j(step.joints, speed=spd, block=True)
+                if ok and step.hand_pos is not None:
+                    ok, msg = drv.set_hand_pose(
+                        step.hand_pos,
+                        speed=step.gripper_speed or 50,
+                        force=step.gripper_force or 40,
+                        block=True,
+                    )
+                elif ok and step.gripper_pos is not None:
+                    ok, msg = drv.gripper_set_position(
+                        position=step.gripper_pos,
+                        speed=step.gripper_speed or 50,
+                        force=step.gripper_force or 40,
+                        block=True,
+                    )
+            elif st == StepType.HAND_POSE.value and step.hand_pos is not None:
+                ok, msg = drv.set_hand_pose(step.hand_pos, speed=step.speed or 50, force=step.force or 40, block=True)
+            elif st == StepType.GRIPPER_POS.value:
+                ok, msg = drv.gripper_set_position(step.position, speed=step.speed or 50, force=step.force or 40, block=True)
+            elif st == StepType.GRIPPER_PICK.value:
+                ok, msg = drv.gripper_pick(speed=step.speed or 50, force=step.force or 40, block=True)
+            elif st == StepType.GRIPPER_RELEASE.value:
+                ok, msg = drv.gripper_release(speed=step.speed or 50, block=True)
+            elif st == StepType.WAIT.value:
+                time.sleep(max(0.0, float(step.duration)))
+                ok, msg = True, f"等待 {step.duration}s 完成"
+
+            if ok:
+                self.controller._log(f"单步执行第 {row + 1} 步完成: {msg}")
+            else:
+                self.controller.error_occurred.emit(f"单步执行第 {row + 1} 步失败: {msg}")
+
+        threading.Thread(target=_run_one, daemon=True).start()
 
     def _on_wp_add_gripper(self, st: StepType) -> None:
         spd = self.spn_gp_speed.value()
@@ -1487,8 +1729,7 @@ class ControlWindow(QMainWindow):
         pos = 0 if st == StepType.GRIPPER_PICK else 1000
         step = TrajectoryStep(step_type=StepType.GRIPPER_POS.value, position=pos, speed=spd, force=frc)
         self._wp_steps.append(step)
-        label = f"夹爪夹紧(0, 速{spd}%, 力{frc}%)" if st == StepType.GRIPPER_PICK else f"夹爪松开(1000, 速{spd}%)"
-        self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] {label}")
+        self._refresh_wp_list(select_row=len(self._wp_steps) - 1)
 
     def _on_wp_add_gripper_pos(self) -> None:
         arm_id = self._current_teach_arm_id()
@@ -1505,7 +1746,7 @@ class ControlWindow(QMainWindow):
                 note="灵巧手姿态",
             )
             self._wp_steps.append(step)
-            self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 灵巧手姿态: {pose} (速{spd}%, 力{frc}%)")
+            self._refresh_wp_list(select_row=len(self._wp_steps) - 1)
             return
         pos = self.spn_gp_pos.value()
         step = TrajectoryStep(
@@ -1516,18 +1757,19 @@ class ControlWindow(QMainWindow):
             note=f"开合度{pos}",
         )
         self._wp_steps.append(step)
-        self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 夹爪开合度: {pos} (速度{spd}%, 力度{frc}%)")
+        self._refresh_wp_list(select_row=len(self._wp_steps) - 1)
 
     def _on_wp_add_wait(self) -> None:
         sec = round(self.spn_wp_wait.value(), 2)
         self._wp_steps.append(TrajectoryStep(step_type=StepType.WAIT.value, duration=sec))
-        self.lst_wp_steps.addItem(f"[{len(self._wp_steps)}] 等待 {sec} 秒")
+        self._refresh_wp_list(select_row=len(self._wp_steps) - 1)
 
     def _on_wp_delete_step(self) -> None:
         row = self.lst_wp_steps.currentRow()
         if 0 <= row < len(self._wp_steps):
             self._wp_steps.pop(row)
-            self.lst_wp_steps.takeItem(row)
+            next_row = min(row, len(self._wp_steps) - 1)
+            self._refresh_wp_list(select_row=next_row)
 
     def _on_wp_clear(self) -> None:
         self._wp_steps.clear()
@@ -1542,12 +1784,27 @@ class ControlWindow(QMainWindow):
             QMessageBox.warning(self, "保存路点轨迹", "当前尚未记录任何路点或夹爪动作")
             return
         arm_id = self._current_teach_arm_id()
+        for idx, s in enumerate(self._wp_steps, start=1):
+            if s.step_type in (StepType.JOINT_MOVE.value, StepType.JOINT_CANFD.value) and len(s.joints) != arm_id.dof:
+                QMessageBox.warning(
+                    self,
+                    "自由度不匹配",
+                    f"第 {idx} 步包含 {len(s.joints)} 个关节角，但当前选中的 {arm_id.display_name} 为 {arm_id.dof} 轴。\n"
+                    "请确认上方选择的机械臂与轨迹所属机械臂一致！",
+                )
+                return
+
+        existing = self.traj_mgr.get_trajectory(name)
+        has_canfd = any(s.step_type == StepType.JOINT_CANFD.value for s in self._wp_steps)
         traj = Trajectory(
             name=name,
             arm_id=arm_id.value,
             dof=arm_id.dof,
-            mode=TrajectoryMode.WAYPOINT.value,
-            steps=list(self._wp_steps),
+            mode=TrajectoryMode.CONTINUOUS.value if has_canfd else TrajectoryMode.WAYPOINT.value,
+            sample_rate_hz=existing.sample_rate_hz if existing else 20.0,
+            steps=copy.deepcopy(self._wp_steps),
+            description=existing.description if existing else "",
+            created_at=existing.created_at if existing else time.time(),
         )
         ok, msg = self.traj_mgr.save_trajectory(traj)
         self._append_log(msg)
@@ -1558,6 +1815,37 @@ class ControlWindow(QMainWindow):
             self._refresh_binding_table()
         else:
             QMessageBox.warning(self, "保存失败", msg)
+
+    def _on_edit_selected_traj(self) -> None:
+        name = self._selected_traj_name()
+        if not name:
+            QMessageBox.information(self, "编辑轨迹", "请先在「已保存轨迹库」中选中一条轨迹")
+            return
+        traj = self.traj_mgr.get_trajectory(name)
+        if traj is None:
+            return
+        if self._wp_steps and self.edt_wp_name.text().strip() != name:
+            ans = QMessageBox.question(
+                self,
+                "加载轨迹编辑",
+                f"左侧编辑器当前还有 {len(self._wp_steps)} 个未保存步骤，确认加载「{name}」覆盖当前编辑区？",
+            )
+            if ans != QMessageBox.Yes:
+                return
+
+        # 自动切换到该轨迹所属的机械臂与关键路点模式
+        arm_idx = self.cmb_teach_arm.findData(traj.arm_id)
+        if arm_idx >= 0:
+            self.cmb_teach_arm.setCurrentIndex(arm_idx)
+        self.cmb_rec_mode.setCurrentIndex(1)
+
+        self._wp_steps = copy.deepcopy(traj.steps)
+        self.edt_wp_name.setText(traj.name)
+        self._refresh_wp_list(select_row=0 if self._wp_steps else -1)
+        self._append_log(
+            f"已加载轨迹「{traj.name}」（{ArmId(traj.arm_id).display_name}，共 {len(self._wp_steps)} 步）到左侧编辑器，"
+            "微调后点击「保存轨迹」即可原名覆盖更新（既有绑定保持不变）。"
+        )
 
     def _refresh_trajectory_list(self) -> None:
         trajs = self.traj_mgr.list_trajectories()
