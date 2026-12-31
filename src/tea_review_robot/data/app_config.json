@@ -59,8 +59,8 @@
     "mock_mode": false
   },
   "camera": {
-    "raw_usb": "/dev/video6",
-    "brew1_usb": "/dev/video18",
+    "raw_usb": "/dev/video0",
+    "brew1_usb": "/dev/video2",
     "brew2_usb": "/dev/video20",
     "overview_usb": "/dev/video22",
     "wrist_rm65_serial": "352122274011",
