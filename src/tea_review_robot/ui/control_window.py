@@ -1063,7 +1063,7 @@ class ControlWindow(QMainWindow):
             WorkflowStage.ASK_RAW_CAPTURE: "请将原茶薄摊在 01 台评茶盘内，确认画面无遮挡后点击「拍摄原茶」。",
             WorkflowStage.CONFIRM_RAW_IMAGE: "请在大屏或预览中核对刚拍摄的原茶图像及颗粒分割效果。",
             WorkflowStage.ASK_FEED_TEA: "确认交界区与双臂运动范围内无障碍后，点击启动双臂自动制样。",
-            WorkflowStage.ARM1_RUNNING: "1 号臂 (RM65) 正在执行：识码 → 投茶 → 放至交界处 → 回初始位。",
+            WorkflowStage.ARM1_RUNNING: "双臂回初始位后，1 号臂 (RM65) 正在执行：识码 → 投茶 → 放至交界处。",
             WorkflowStage.ARM2_WATER_RUNNING: "2 号臂 (RM75) 移杯至热水器 → 1 号臂 (RM65) 点击热水器取水。",
             WorkflowStage.WAIT_WATER: "等待定量热水器取水完成，演示调试时可点击「跳过当前等待」。",
             WorkflowStage.ARM2_STEEP_RUNNING: "2 号臂 (RM75) 正在将茶杯移至静泡区。",

@@ -53,7 +53,7 @@ class WorkflowStage(str, Enum):
             WorkflowStage.ASK_RAW_CAPTURE: "1. 是否拍摄原茶？",
             WorkflowStage.CONFIRM_RAW_IMAGE: "2. 原茶图像确认（确认 / 重拍）",
             WorkflowStage.ASK_FEED_TEA: "3. 是否投茶？",
-            WorkflowStage.ARM1_RUNNING: "4. 机械臂1 (RM65) 识码 / 投茶 / 放交界处 / 回初始位",
+            WorkflowStage.ARM1_RUNNING: "4. 双臂回初始位 / 机械臂1 (RM65) 识码 / 投茶 / 放交界处",
             WorkflowStage.ARM2_WATER_RUNNING: "5. 机械臂2 (RM75) 放至热水器 / 机械臂1 (RM65) 点击取水",
             WorkflowStage.WAIT_WATER: "6. 等待取水结束",
             WorkflowStage.ARM2_STEEP_RUNNING: "7. 机械臂2 (RM75) 移杯至静泡区",
@@ -405,8 +405,16 @@ class WorkflowController(QObject):
         self._busy = True
         rec = self.records[sample_id]
         try:
-            # --- 阶段 1：机械臂 1 (RM65) 识码 -> 投茶 -> 放交界处 -> 回初始位 ---
+            # --- 阶段 0：仅在检测最开始执行前，双臂各回一次初始位（未设置则保持不动）---
             self._set_stage(WorkflowStage.ARM1_RUNNING)
+            for home_slot in (OperationSlot.ARM1_HOME, OperationSlot.ARM2_HOME):
+                ok, msg = self.traj_mgr.execute_operation(
+                    home_slot, TrajectoryManager.GLOBAL_KEY, self._stop_event, self._log
+                )
+                if not ok:
+                    raise RuntimeError(msg)
+
+            # --- 阶段 1：机械臂 1 (RM65) 识码 -> 投茶 -> 放交界处（过程不自动回初始位）---
 
             # 1.1 识码路径（可选）+ 腕部相机自动扫码
             ok, msg = self.traj_mgr.execute_operation(
@@ -444,13 +452,6 @@ class WorkflowController(QObject):
             if not ok:
                 raise RuntimeError(msg)
 
-            # 1.4 1号臂回初始位（双臂安全互锁：确保1号臂退位后再启动2号臂）
-            ok, msg = self.traj_mgr.execute_operation(
-                OperationSlot.ARM1_HOME, TrajectoryManager.GLOBAL_KEY, self._stop_event, self._log
-            )
-            if not ok:
-                raise RuntimeError(msg)
-
             # --- 阶段 2：机械臂 2 (RM75) 放到热水器 -> 机械臂 1 (RM65) 点击热水器取水 ---
             self._set_stage(WorkflowStage.ARM2_WATER_RUNNING)
             ok, msg = self.traj_mgr.execute_operation(
@@ -465,13 +466,6 @@ class WorkflowController(QObject):
             if not ok:
                 raise RuntimeError(msg)
             rec.timestamps["water_start"] = time.time()
-
-            # 1号臂点击取水后自动回初始位（让出空间，避免与2号臂后续取杯干涉）
-            ok, msg = self.traj_mgr.execute_operation(
-                OperationSlot.ARM1_HOME, TrajectoryManager.GLOBAL_KEY, self._stop_event, self._log
-            )
-            if not ok:
-                raise RuntimeError(msg)
 
             # --- 阶段 3：等待取水结束（默认 2 分钟）---
             self._set_stage(WorkflowStage.WAIT_WATER)
@@ -508,7 +502,7 @@ class WorkflowController(QObject):
             tol = self.config_mgr.config.rules.steep_tolerance_s
             rec.steep_timeout_flag = (actual_steep - steep_target) > tol
 
-            # --- 阶段 6：机械臂 2 (RM75) 移杯至观察区 -> 回初始位 ---
+            # --- 阶段 6：机械臂 2 (RM75) 移杯至观察区（过程不自动回初始位）---
             self._set_stage(WorkflowStage.ARM2_OBSERVE_RUNNING)
             ok, msg = self.traj_mgr.execute_operation(
                 OperationSlot.ARM2_TO_OBSERVE, sample_id, self._stop_event, self._log
@@ -517,14 +511,7 @@ class WorkflowController(QObject):
                 raise RuntimeError(msg)
             rec.timestamps["at_observe"] = time.time()
 
-            # 2号臂放稳茶杯后自动回初始位（让出观察区俯拍镜头视野）
-            ok, msg = self.traj_mgr.execute_operation(
-                OperationSlot.ARM2_HOME, TrajectoryManager.GLOBAL_KEY, self._stop_event, self._log
-            )
-            if not ok:
-                raise RuntimeError(msg)
-
-            self._log(f"[{sample_id}] 茶杯已送至观察区且 2 号臂已回初始位，等待操作员确认是否拍摄泡好的茶")
+            self._log(f"[{sample_id}] 茶杯已送至观察区，等待操作员确认是否拍摄泡好的茶")
             self._set_stage(WorkflowStage.ASK_BREW_CAPTURE)
 
         except Exception as exc:
