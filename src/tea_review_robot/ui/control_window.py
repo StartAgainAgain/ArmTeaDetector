@@ -214,6 +214,11 @@ class ControlWindow(QMainWindow):
         btn_add.setObjectName("btnSecondary")
         btn_add.clicked.connect(self._on_add_sample)
 
+        btn_del_sample = QPushButton("- 删除茶样")
+        btn_del_sample.setObjectName("btnDanger")
+        btn_del_sample.setToolTip("删除当前下拉框选中的非参照茶样")
+        btn_del_sample.clicked.connect(self._on_delete_sample)
+
         btn_round = QPushButton("开启新一轮复做")
         btn_round.setObjectName("btnWarning")
         btn_round.clicked.connect(self._on_new_round)
@@ -223,6 +228,7 @@ class ControlWindow(QMainWindow):
         sl.addWidget(self.cmb_sample)
         sl.addWidget(btn_switch)
         sl.addWidget(btn_add)
+        sl.addWidget(btn_del_sample)
         sl.addStretch()
         sl.addWidget(btn_round)
         layout.addWidget(card_sample)
@@ -1211,6 +1217,30 @@ class ControlWindow(QMainWindow):
         res_ok, msg = self.controller.add_custom_sample(sid, label)
         if not res_ok:
             QMessageBox.warning(self, "提示", msg)
+
+    def _on_delete_sample(self) -> None:
+        sid = self.cmb_sample.currentData()
+        if not sid:
+            return
+        rec = self.controller.records.get(sid)
+        if rec is None:
+            return
+        if rec.is_reference:
+            QMessageBox.warning(self, "无法删除", f"茶样「{sid}」为成交参照样，不可删除。")
+            return
+        ans = QMessageBox.question(
+            self,
+            "删除茶样",
+            f"确认删除茶样「{sid}」（{rec.label}）？\n将同步移除配置及该茶样的专属路径绑定。",
+        )
+        if ans != QMessageBox.Yes:
+            return
+        res_ok, msg = self.controller.remove_sample(sid)
+        if not res_ok:
+            QMessageBox.warning(self, "删除失败", msg)
+            return
+        self._refresh_sample_combos()
+        self._refresh_binding_table()
 
     def _on_new_round(self) -> None:
         if QMessageBox.question(self, "开启新一轮复做", "确认归档当前轮次记录并开启新一轮复做？") == QMessageBox.Yes:

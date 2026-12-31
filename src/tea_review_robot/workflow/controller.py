@@ -203,6 +203,40 @@ class WorkflowController(QObject):
         self._log(f"新增茶样：{sid}（{sdef.label}）")
         return True, f"已新增茶样 {sid}"
 
+    def remove_sample(self, sample_id: str) -> Tuple[bool, str]:
+        if self._busy:
+            return False, "当前正在执行机械臂/计时任务，无法删除茶样"
+        sid = sample_id.strip()
+        rec = self.records.get(sid)
+        if rec is None:
+            return False, f"茶样「{sid}」不存在"
+        if rec.is_reference:
+            return False, f"茶样「{sid}」为成交参照样，不可删除"
+        if len(self.records) <= 1:
+            return False, "至少需保留 1 个茶样，无法删除"
+
+        self.config_mgr.config.samples = [
+            s for s in self.config_mgr.config.samples if s.sample_id != sid
+        ]
+        self.config_mgr.save()
+        del self.records[sid]
+
+        if sid in self.traj_mgr.bindings:
+            del self.traj_mgr.bindings[sid]
+            self.traj_mgr.save()
+
+        if self.current_sample_id == sid:
+            next_sid = next(iter(self.records.keys()))
+            self.current_sample_id = next_sid
+            self.cam_mgr.set_sample_hint(next_sid)
+            self.sample_changed.emit(next_sid)
+            self._set_stage(WorkflowStage.IDLE)
+        else:
+            self.records_updated.emit()
+
+        self._log(f"已删除茶样：{sid}（{rec.label}）")
+        return True, f"已删除茶样 {sid}"
+
     def start_new_round(self) -> None:
         if self._busy:
             self.error_occurred.emit("任务执行中，无法开启新一轮")

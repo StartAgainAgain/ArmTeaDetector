@@ -209,22 +209,43 @@ class DisplayWindow(QMainWindow):
         brew_l = QVBoxLayout(brew_card)
         brew_l.setContentsMargins(12, 10, 12, 10)
         brew_l.setSpacing(8)
-        t_brew = QLabel("成品茶汤颜色与色差分析")
+        t_brew = QLabel("成品茶汤颜色与双视角定格分析")
         t_brew.setObjectName("cardTitle")
-        self.lbl_brew_img = QLabel("尚未拍摄泡好的茶")
-        self.lbl_brew_img.setAlignment(Qt.AlignCenter)
-        self.lbl_brew_img.setMinimumSize(280, 240)
-        self.lbl_brew_img.setStyleSheet("background:#020617; border-radius:8px; color:#64748b;")
+
+        brew_imgs_row = QHBoxLayout()
+        brew_imgs_row.setSpacing(8)
+
+        def _make_brew_box(title: str, placeholder: str) -> tuple[QFrame, QLabel]:
+            box = QFrame()
+            box.setStyleSheet("background:#09111f; border:1px solid #1e293b; border-radius:8px;")
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(6, 5, 6, 6)
+            bl.setSpacing(4)
+            lt = QLabel(title)
+            lt.setStyleSheet("color:#94a3b8; font-size:11px; font-weight:700; border:none;")
+            img = QLabel(placeholder)
+            img.setAlignment(Qt.AlignCenter)
+            img.setMinimumSize(180, 180)
+            img.setStyleSheet("background:#020617; border-radius:6px; color:#64748b; border:none;")
+            bl.addWidget(lt)
+            bl.addWidget(img, 1)
+            return box, img
+
+        b1_box, self.lbl_brew_img = _make_brew_box("● 成品 1（主视角 · 色差分析）", "尚未拍摄泡好的茶")
+        b2_box, self.lbl_brew2_img = _make_brew_box("● 成品 2（副视角定格）", "尚未拍摄副视角")
+        brew_imgs_row.addWidget(b1_box, 1)
+        brew_imgs_row.addWidget(b2_box, 1)
+
         self.lbl_brew_metrics = QLabel("Lab：--  |  色差 ΔE*ab：--  |  偏色：--")
         self.lbl_brew_metrics.setObjectName("kpiPill")
         self.lbl_brew_metrics.setWordWrap(True)
         brew_l.addWidget(t_brew)
-        brew_l.addWidget(self.lbl_brew_img, 1)
+        brew_l.addLayout(brew_imgs_row, 1)
         brew_l.addWidget(self.lbl_brew_metrics)
 
         mid_row.addWidget(live_group, 5)
         mid_row.addWidget(raw_card, 3)
-        mid_row.addWidget(brew_card, 3)
+        mid_row.addWidget(brew_card, 4)
         root.addLayout(mid_row, 3)
 
         # ---- 4. 底部：AI 审评结论 + 三样对照表 ----
@@ -379,6 +400,16 @@ class DisplayWindow(QMainWindow):
             else:
                 self.lbl_brew_img.setPixmap(load_image_to_qpixmap(""))
                 self.lbl_brew_img.setText("尚未拍摄泡好的茶")
+
+            if rec.brew2_image_path:
+                pix2 = load_image_to_qpixmap(
+                    rec.brew2_image_path, self.lbl_brew2_img.width() - 8, self.lbl_brew2_img.height() - 8
+                )
+                if not pix2.isNull():
+                    self.lbl_brew2_img.setPixmap(pix2)
+            else:
+                self.lbl_brew2_img.setPixmap(load_image_to_qpixmap(""))
+                self.lbl_brew2_img.setText("尚未拍摄副视角")
 
             if rec.soup_features:
                 sf = rec.soup_features

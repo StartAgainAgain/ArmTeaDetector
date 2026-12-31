@@ -114,11 +114,6 @@
       "sample_id": "B",
       "label": "生产样 B",
       "is_reference": false
-    },
-    {
-      "sample_id": "C",
-      "label": "生产样 C",
-      "is_reference": false
     }
   ]
 }
