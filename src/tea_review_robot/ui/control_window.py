@@ -64,6 +64,7 @@ from tea_review_robot.ui.hud_widgets import (
     HudCard,
     HudGridBackdrop,
     RoleRelayBar,
+    make_hud_header,
 )
 from tea_review_robot.ui.styles import CONTROL_UI_STYLE, bgr_to_qpixmap
 from tea_review_robot.vision.barcode_scanner import BarcodeScanner
@@ -193,20 +194,20 @@ class ControlWindow(QMainWindow):
         body_row.setSpacing(10)
 
         rail = HudCard(accent=ROLE_B_HEX, corner_len=12, animated_chase=False)
-        rail.setFixedWidth(208)
+        rail.setFixedWidth(226)
         rl = QVBoxLayout(rail)
         rl.setContentsMargins(10, 12, 10, 12)
-        rl.setSpacing(8)
+        rl.setSpacing(7)
 
         rail_hdr = QLabel("◈ 任务站导航")
-        rail_hdr.setStyleSheet("color:#00f0ff; font-size:12px; font-weight:900; letter-spacing:1px;")
+        rail_hdr.setStyleSheet("color:#00f0ff; font-size:12px; font-weight:800; letter-spacing:1px;")
         rl.addWidget(rail_hdr)
 
         self._nav_station_btns: List[QPushButton] = []
         station_specs = [
-            ("⚡ 主流程协同舱\n    A / C / B 实时接力", 0),
-            ("🦾 双臂示教工坊\n    角色 C · 灵巧手/轨迹", 1),
-            ("🔬 规则视觉中枢\n    角色 A / B · 相机/AI", 2),
+            ("▶ 主流程协同舱\n   A · C · B 实时接力", 0),
+            ("◈ 双臂示教工坊\n   角色 C · 灵巧手/路径", 1),
+            ("✦ 规则视觉中枢\n   角色 A/B · 规则/相机", 2),
         ]
         for text, tab_idx in station_specs:
             b = QPushButton(text)
@@ -217,12 +218,12 @@ class ControlWindow(QMainWindow):
             self._nav_station_btns.append(b)
             rl.addWidget(b)
 
-        rl.addSpacing(8)
+        rl.addSpacing(4)
         role_card = QFrame()
         role_card.setStyleSheet("background:#040b18; border:1px solid #183056; border-radius:7px;")
         rcl = QVBoxLayout(role_card)
-        rcl.setContentsMargins(9, 8, 9, 8)
-        rcl.setSpacing(6)
+        rcl.setContentsMargins(9, 7, 9, 7)
+        rcl.setSpacing(5)
         rt = QLabel("◈ 三角色战位色标")
         rt.setStyleSheet("color:#94a3b8; font-size:10px; font-weight:800; border:none;")
         rcl.addWidget(rt)
@@ -237,12 +238,13 @@ class ControlWindow(QMainWindow):
         rl.addWidget(role_card)
         rl.addStretch()
 
-        btn_rail_disp = QPushButton("📺 唤醒智慧大屏")
+        btn_rail_disp = QPushButton("⊞ 唤醒智慧大屏")
         btn_rail_disp.setObjectName("btnGhost")
+        btn_rail_disp.setFixedHeight(34)
         btn_rail_disp.clicked.connect(self._on_show_display_window)
-        btn_rail_estop = QPushButton("🛑 紧急停止")
+        btn_rail_estop = QPushButton("■ 紧急停止")
         btn_rail_estop.setObjectName("btnDanger")
-        btn_rail_estop.setMinimumHeight(42)
+        btn_rail_estop.setFixedHeight(38)
         btn_rail_estop.clicked.connect(self.controller.emergency_stop)
         rl.addWidget(btn_rail_disp)
         rl.addWidget(btn_rail_estop)
@@ -533,11 +535,12 @@ class ControlWindow(QMainWindow):
         left_col = QVBoxLayout()
         left_col.setSpacing(10)
 
-        # 机械臂与末端控制卡（角色 C）
-        grp_arm = QGroupBox("◈ [角色 C] 1. 机械臂拖动示教与末端控制（傲意灵巧手 / 知行夹爪）")
-        grp_arm.setObjectName("grpRoleC")
+        # 机械臂与末端控制卡（角色 C · 斜切 HudCard）
+        grp_arm = HudCard(accent=ROLE_C_HEX, corner_len=12, animated_chase=False)
         vl_arm = QVBoxLayout(grp_arm)
-        vl_arm.setSpacing(8)
+        vl_arm.setContentsMargins(14, 12, 14, 12)
+        vl_arm.setSpacing(7)
+        vl_arm.addWidget(make_hud_header("ROLE C", "1. 机械臂拖动示教与末端控制（傲意灵巧手 / 知行夹爪）", ROLE_C_HEX))
 
         r1 = QHBoxLayout()
         self.cmb_teach_arm = QComboBox()
@@ -724,11 +727,12 @@ class ControlWindow(QMainWindow):
         self._reload_hand_preset_combo()
         self._sync_end_effector_panel()
 
-        # 录制模式切换卡（避免连续与路点两套控件同时堆砌）
-        grp_rec = QGroupBox("◈ [角色 C] 2. 路径录制与二次编辑（连续采样 / 关键路点）")
-        grp_rec.setObjectName("grpRoleC")
+        # 录制模式切换卡（角色 C · 斜切 HudCard）
+        grp_rec = HudCard(accent=ROLE_C_HEX, corner_len=12, animated_chase=False)
         vl_rec = QVBoxLayout(grp_rec)
-        vl_rec.setSpacing(10)
+        vl_rec.setContentsMargins(14, 12, 14, 12)
+        vl_rec.setSpacing(8)
+        vl_rec.addWidget(make_hud_header("ROLE C", "2. 路径录制与二次编辑（连续采样 / 关键路点）", ROLE_C_HEX))
 
         mode_row = QHBoxLayout()
         mode_row.addWidget(QLabel("录制方式："))
@@ -870,7 +874,12 @@ class ControlWindow(QMainWindow):
         vl_rec.addWidget(self.rec_stack, 1)
         left_col.addWidget(grp_rec, 1)
 
-        # --- 右列：干净的双子页签（操作绑定 / 轨迹管理） ---
+        # --- 右列：斜切 HudCard 包装的双子页签（操作绑定 / 轨迹管理） ---
+        right_card = HudCard(accent=ROLE_B_HEX, corner_len=12, animated_chase=False)
+        rc_l = QVBoxLayout(right_card)
+        rc_l.setContentsMargins(12, 12, 12, 12)
+        rc_l.setSpacing(6)
+        rc_l.addWidget(make_hud_header("ROLE C", "3. 业务操作槽位绑定与已保存轨迹库", ROLE_B_HEX))
         right_tabs = QTabWidget()
 
         # 子页 A：业务操作与路径绑定
@@ -943,29 +952,62 @@ class ControlWindow(QMainWindow):
         l_btns.addWidget(btn_demo_traj)
         vl.addLayout(l_btns)
         right_tabs.addTab(tab_list, "已保存轨迹库")
+        rc_l.addWidget(right_tabs, 1)
 
         root.addLayout(left_col, 5)
-        root.addWidget(right_tabs, 6)
+        root.addWidget(right_card, 6)
         return w
 
     # ------------------------------------------------------------------
-    # Tab 3: 检测规则与系统配置
+    # Tab 3: 检测规则与系统配置（全斜切 HudCard + 透明 ScrollArea + 置顶保存栏）
     # ------------------------------------------------------------------
     def _build_settings_tab(self) -> QWidget:
+        outer = QWidget()
+        outer.setObjectName("transparentPane")
+        outer_l = QVBoxLayout(outer)
+        outer_l.setContentsMargins(2, 2, 2, 2)
+        outer_l.setSpacing(10)
+
+        # 顶部固定指挥保存栏（任何缩放下永不被底边裁切）
+        top_bar = HudCard(accent=ROLE_B_HEX, corner_len=11, animated_chase=False)
+        tb_l = QHBoxLayout(top_bar)
+        tb_l.setContentsMargins(16, 9, 14, 9)
+        tb_l.setSpacing(10)
+        tb_title = QLabel("◈ 审评规则 · 6路混合视觉 · 双臂通信配置中枢（角色 A / B / C 分区管理）")
+        tb_title.setStyleSheet("color:#00f0ff; font-size:14px; font-weight:800;")
+        btn_save_cfg = QPushButton("✓ 保存并立即应用全部配置")
+        btn_save_cfg.setObjectName("btnPrimaryLg")
+        btn_save_cfg.setFixedHeight(38)
+        btn_save_cfg.clicked.connect(self._on_save_settings)
+        tb_l.addWidget(tb_title)
+        tb_l.addStretch()
+        tb_l.addWidget(btn_save_cfg)
+        outer_l.addWidget(top_bar)
+
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
+        scroll.viewport().setObjectName("transparentPane")
+
         container = QWidget()
-        root = QVBoxLayout(container)
-        root.setContentsMargins(4, 4, 8, 8)
-        root.setSpacing(12)
+        container.setObjectName("transparentPane")
+        cols = QHBoxLayout(container)
+        cols.setContentsMargins(2, 2, 6, 4)
+        cols.setSpacing(12)
+
+        # 左列：角色 A（国标规则 + 计时）+ 角色 C（双臂 TCP）
+        left_col = QVBoxLayout()
+        left_col.setSpacing(12)
 
         # 1. 检测规则（角色 A）
-        grp_rules = QGroupBox("◈ [角色 A] 精制珠茶检测规则与阈值（GB/T 23776-2018 & GB/T 14487-2017）")
-        grp_rules.setObjectName("grpRoleA")
+        grp_rules = HudCard(accent=ROLE_A_HEX, corner_len=12, animated_chase=False)
         vl_r = QVBoxLayout(grp_rules)
+        vl_r.setContentsMargins(16, 12, 16, 14)
         vl_r.setSpacing(10)
+        vl_r.addWidget(make_hud_header("ROLE A", "精制珠茶检测规则与阈值（GB/T 23776-2018 与 GB/T 14487-2017）", ROLE_A_HEX))
+
         chk_row = QHBoxLayout()
+        chk_row.setSpacing(10)
         self.rule_checks: Dict[str, QCheckBox] = {}
         for item in ["形状", "色泽", "整碎", "净度", "汤色", "香气", "滋味", "叶底"]:
             cb = QCheckBox(item)
@@ -975,6 +1017,7 @@ class ControlWindow(QMainWindow):
         vl_r.addLayout(chk_row)
 
         th_row = QHBoxLayout()
+        th_row.setSpacing(8)
         self.spn_frag_th = QDoubleSpinBox()
         self.spn_frag_th.setRange(0.1, 50.0)
         self.spn_frag_th.setDecimals(1)
@@ -983,41 +1026,71 @@ class ControlWindow(QMainWindow):
         self.spn_de_th.setDecimals(2)
         self.spn_steep_tol = QSpinBox()
         self.spn_steep_tol.setRange(1, 120)
-        th_row.addWidget(QLabel("碎片差值告警(%):"))
+        th_row.addWidget(QLabel("碎片差告警(%):"))
         th_row.addWidget(self.spn_frag_th)
-        th_row.addSpacing(12)
-        th_row.addWidget(QLabel("汤色 ΔE*ab 告警:"))
+        th_row.addSpacing(6)
+        th_row.addWidget(QLabel("汤色 ΔE 告警:"))
         th_row.addWidget(self.spn_de_th)
-        th_row.addSpacing(12)
+        th_row.addSpacing(6)
         th_row.addWidget(QLabel("静泡容差(±秒):"))
         th_row.addWidget(self.spn_steep_tol)
         th_row.addStretch()
         vl_r.addLayout(th_row)
 
         self.txt_rule_note = QTextEdit()
-        self.txt_rule_note.setMaximumHeight(64)
+        self.txt_rule_note.setMaximumHeight(74)
         vl_r.addWidget(self.txt_rule_note)
-        root.addWidget(grp_rules)
+        left_col.addWidget(grp_rules)
 
-        # 2. 计时 + DeepSeek AI
-        row_mid = QHBoxLayout()
-        row_mid.setSpacing(12)
-
-        grp_timer = QGroupBox("◈ [角色 A/C] 制样等待计时参数")
-        grp_timer.setObjectName("grpRoleA")
-        fl_t = QFormLayout(grp_timer)
+        # 2. 制样计时参数（角色 A / C）
+        grp_timer = HudCard(accent=ROLE_A_HEX, corner_len=12, animated_chase=False)
+        vl_t = QVBoxLayout(grp_timer)
+        vl_t.setContentsMargins(16, 12, 16, 14)
+        vl_t.setSpacing(8)
+        vl_t.addWidget(make_hud_header("ROLE A/C", "制样定量取水与静泡等待计时参数", ROLE_A_HEX))
+        fl_t = QFormLayout()
         fl_t.setSpacing(10)
         self.spn_water_s = QSpinBox()
         self.spn_water_s.setRange(1, 600)
         self.spn_steep_s = QSpinBox()
         self.spn_steep_s.setRange(1, 1200)
-        fl_t.addRow("取水等待 (秒):", self.spn_water_s)
-        fl_t.addRow("静泡等待 (秒):", self.spn_steep_s)
-        row_mid.addWidget(grp_timer, 1)
+        fl_t.addRow("取水等待时长 (秒):", self.spn_water_s)
+        fl_t.addRow("静泡等待时长 (秒):", self.spn_steep_s)
+        vl_t.addLayout(fl_t)
+        left_col.addWidget(grp_timer)
 
-        grp_ai = QGroupBox("◈ [角色 B] DeepSeek AI 审评 API 配置")
-        grp_ai.setObjectName("grpRoleB")
-        fl_a = QFormLayout(grp_ai)
+        # 3. 双臂 TCP 配置（角色 C）
+        grp_arms = HudCard(accent=ROLE_C_HEX, corner_len=12, animated_chase=False)
+        vl_a = QVBoxLayout(grp_arms)
+        vl_a.setContentsMargins(16, 12, 16, 14)
+        vl_a.setSpacing(8)
+        vl_a.addWidget(make_hud_header("ROLE C", "异构双臂 TCP 直连配置（睿尔曼三代控制器 SDK）", ROLE_C_HEX))
+        fl_arm = QFormLayout()
+        fl_arm.setSpacing(10)
+        self.edt_arm1_ip = QLineEdit()
+        self.edt_arm2_ip = QLineEdit()
+        self.spn_arm_speed = QSpinBox()
+        self.spn_arm_speed.setRange(5, 80)
+        self.chk_arm_mock = QCheckBox("开启机械臂模拟模式（无实机离线调试）")
+        fl_arm.addRow("1号臂 RM65 IP:", self.edt_arm1_ip)
+        fl_arm.addRow("2号臂 RM75 IP:", self.edt_arm2_ip)
+        fl_arm.addRow("默认关节速度(%):", self.spn_arm_speed)
+        fl_arm.addRow(self.chk_arm_mock)
+        vl_a.addLayout(fl_arm)
+        left_col.addWidget(grp_arms)
+        left_col.addStretch()
+
+        # 右列：角色 B（DeepSeek AI + 6 路混合摄像头）
+        right_col = QVBoxLayout()
+        right_col.setSpacing(12)
+
+        # 4. DeepSeek AI 配置（角色 B）
+        grp_ai = HudCard(accent=ROLE_B_HEX, corner_len=12, animated_chase=False)
+        vl_ai = QVBoxLayout(grp_ai)
+        vl_ai.setContentsMargins(16, 12, 16, 14)
+        vl_ai.setSpacing(8)
+        vl_ai.addWidget(make_hud_header("ROLE B", "DeepSeek AI 文本审评引擎配置（断网自动本地降级）", ROLE_B_HEX))
+        fl_a = QFormLayout()
         fl_a.setSpacing(10)
         self.edt_ai_url = QLineEdit()
         self.edt_ai_key = QLineEdit()
@@ -1027,36 +1100,21 @@ class ControlWindow(QMainWindow):
         fl_a.addRow("API Base URL:", self.edt_ai_url)
         fl_a.addRow("API Key:", self.edt_ai_key)
         fl_a.addRow("模型名称:", self.edt_ai_model)
-        row_mid.addWidget(grp_ai, 2)
-        root.addLayout(row_mid)
+        vl_ai.addLayout(fl_a)
+        right_col.addWidget(grp_ai)
 
-        # 3. 双臂 + 3路 D405
-        row_hw = QHBoxLayout()
-        row_hw.setSpacing(12)
-
-        grp_arms = QGroupBox("◈ [角色 C] 双臂 TCP 直连配置（睿尔曼 SDK）")
-        grp_arms.setObjectName("grpRoleC")
-        fl_arm = QFormLayout(grp_arms)
-        fl_arm.setSpacing(10)
-        self.edt_arm1_ip = QLineEdit()
-        self.edt_arm2_ip = QLineEdit()
-        self.spn_arm_speed = QSpinBox()
-        self.spn_arm_speed.setRange(5, 80)
-        self.chk_arm_mock = QCheckBox("开启机械臂模拟模式（无实机调试）")
-        fl_arm.addRow("1号臂 (RM65) IP:", self.edt_arm1_ip)
-        fl_arm.addRow("2号臂 (RM75) IP:", self.edt_arm2_ip)
-        fl_arm.addRow("默认速度(%):", self.spn_arm_speed)
-        fl_arm.addRow(self.chk_arm_mock)
-        row_hw.addWidget(grp_arms, 1)
-
-        grp_cam = QGroupBox("◈ [角色 B] 6 路摄像头配置（4 路 USB + 2 路 D405）")
-        grp_cam.setObjectName("grpRoleB")
-        fl_cam = QFormLayout(grp_cam)
+        # 5. 6 路混合摄像头配置（角色 B）
+        grp_cam = HudCard(accent=ROLE_B_HEX, corner_len=12, animated_chase=False)
+        vl_c = QVBoxLayout(grp_cam)
+        vl_c.setContentsMargins(16, 12, 16, 14)
+        vl_c.setSpacing(8)
+        vl_c.addWidget(make_hud_header("ROLE B", "6 路混合视觉采集配置（4 USB CAP_DSHOW + 2 D405）", ROLE_B_HEX))
+        fl_cam = QFormLayout()
         fl_cam.setSpacing(8)
         scan_row = QHBoxLayout()
-        btn_scan_usb = QPushButton("🔍 扫描 USB 摄像头")
+        btn_scan_usb = QPushButton("◈ 扫描 USB 摄像头")
         btn_scan_usb.clicked.connect(self._on_scan_usb)
-        btn_scan_d405 = QPushButton("🔍 扫描 D405 序列号")
+        btn_scan_d405 = QPushButton("◈ 扫描 D405 序列号")
         btn_scan_d405.clicked.connect(self._on_scan_d405)
         scan_row.addWidget(btn_scan_usb)
         scan_row.addWidget(btn_scan_d405)
@@ -1075,15 +1133,15 @@ class ControlWindow(QMainWindow):
         self.cmb_rm75_sn = QComboBox()
         self.cmb_rm75_sn.setEditable(True)
 
-        self.chk_lock_exp = QCheckBox("D405锁定曝光(μs)")
+        self.chk_lock_exp = QCheckBox("D405 锁定曝光(μs)")
         self.spn_exp_val = QSpinBox()
         self.spn_exp_val.setRange(100, 100000)
         self.spn_exp_val.setSingleStep(500)
-        self.chk_lock_wb = QCheckBox("D405锁定白平衡(K)")
+        self.chk_lock_wb = QCheckBox("D405 锁定白平衡(K)")
         self.spn_wb_val = QSpinBox()
         self.spn_wb_val.setRange(2800, 6500)
         self.spn_wb_val.setSingleStep(100)
-        self.chk_cam_mock = QCheckBox("开启摄像头模拟模式（无实机调试）")
+        self.chk_cam_mock = QCheckBox("开启摄像头模拟模式（无实机离线调试）")
 
         fl_cam.addRow("原料摄像头 (USB):", self.cmb_raw_usb)
         fl_cam.addRow("成品摄像头 1 (USB):", self.cmb_brew1_usb)
@@ -1100,17 +1158,15 @@ class ControlWindow(QMainWindow):
         wb_h.addWidget(self.spn_wb_val)
         fl_cam.addRow(wb_h)
         fl_cam.addRow(self.chk_cam_mock)
-        row_hw.addWidget(grp_cam, 1)
-        root.addLayout(row_hw)
+        vl_c.addLayout(fl_cam)
+        right_col.addWidget(grp_cam)
+        right_col.addStretch()
 
-        btn_save_cfg = QPushButton("💾  保存并立即应用所有配置")
-        btn_save_cfg.setObjectName("btnPrimaryLg")
-        btn_save_cfg.clicked.connect(self._on_save_settings)
-        root.addWidget(btn_save_cfg)
-        root.addStretch()
-
+        cols.addLayout(left_col, 5)
+        cols.addLayout(right_col, 5)
         scroll.setWidget(container)
-        return scroll
+        outer_l.addWidget(scroll, 1)
+        return outer
 
     # ------------------------------------------------------------------
     # 右侧：3 路 D405 深色实时监控卡片

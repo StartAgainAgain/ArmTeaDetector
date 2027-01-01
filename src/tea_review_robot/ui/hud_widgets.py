@@ -29,7 +29,38 @@ from qtpy.QtWidgets import (
 
 from tea_review_robot.workflow.controller import WorkflowStage
 
-# 三角色专属赛博霓虹配色体系（高饱和强对比，贯穿智慧屏与控制舱）
+def make_hud_header(role_tag: str, title: str, accent: str) -> QWidget:
+    """生成带角色霓虹标签 + 激光分隔线的科幻面板标题栏（彻底替代老式 QGroupBox 标题）。"""
+    box = QWidget()
+    box.setStyleSheet("background: transparent;")
+    vl = QVBoxLayout(box)
+    vl.setContentsMargins(0, 0, 0, 4)
+    vl.setSpacing(5)
+
+    row = QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(8)
+    c = QColor(accent)
+    tag = QLabel(role_tag)
+    tag.setStyleSheet(
+        f"background:rgba({c.red()},{c.green()},{c.blue()},42); color:{accent}; "
+        f"border:1px solid {accent}; border-radius:4px; padding:1px 7px; "
+        "font-family:'Consolas', 'Microsoft YaHei UI'; font-size:10px; font-weight:800;"
+    )
+    lbl = QLabel(title)
+    lbl.setStyleSheet(f"color:#f1f5f9; font-size:13px; font-weight:800; letter-spacing:0.4px;")
+    row.addWidget(tag)
+    row.addWidget(lbl)
+    row.addStretch()
+    vl.addLayout(row)
+
+    line = QFrame()
+    line.setFixedHeight(1)
+    line.setStyleSheet(
+        f"background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {accent}, stop:0.65 rgba({c.red()},{c.green()},{c.blue()},45), stop:1 transparent); border:none;"
+    )
+    vl.addWidget(line)
+    return box
 ROLE_A_HEX = "#FFAE00"  # 角色 A：评茶规范与感官复核（炽茶琥珀金）
 ROLE_B_HEX = "#00F0FF"  # 角色 B：视觉检测与 AI 审评（高能极光青）
 ROLE_C_HEX = "#00FF9D"  # 角色 C：双臂控制与人机交互（具身赛博翠）
@@ -290,14 +321,14 @@ class CyberHeaderBanner(QWidget):
         p.drawText(QRectF(cx - crest_w * 0.5, 42, crest_w, 22), Qt.AlignCenter, self._subtitle)
 
         # 左翼实时系统遥测时钟
-        now_s = time.strftime("%Y-%m-%d  %H:%M:%S")
+        now_s = time.strftime("%Y-%m-%d %H:%M:%S")
         ms = int((time.time() % 1.0) * 10)
         p.setFont(QFont("Consolas", 10, QFont.Bold))
         p.setPen(QColor(ROLE_C_HEX))
-        p.drawText(QRectF(26, 20, 230, 18), Qt.AlignVCenter | Qt.AlignLeft, f"SYS TIME // {now_s}.{ms}")
-        p.setFont(QFont("Microsoft YaHei", 8, QFont.Bold))
+        p.drawText(QRectF(22, 18, 290, 20), Qt.AlignVCenter | Qt.AlignLeft, f"◈ {now_s}.{ms}")
+        p.setFont(QFont("Microsoft YaHei UI", 8, QFont.Bold))
         p.setPen(QColor("#7DD3FC"))
-        p.drawText(QRectF(26, 38, 260, 16), Qt.AlignVCenter | Qt.AlignLeft, "具身双臂 × 6路视觉 × DEEPSEEK 指挥中枢")
+        p.drawText(QRectF(22, 38, 290, 16), Qt.AlignVCenter | Qt.AlignLeft, "具身双臂 × 6路视觉 × DEEPSEEK 中枢")
         p.end()
 
 
@@ -699,7 +730,7 @@ class DualArmDigitalTwinWidget(QWidget):
             b = self._project(1.4, gy, 0.0, cx, cy, scale)
             p.drawLine(a, b)
 
-        # 3. 五大物理工位全息定位圈
+        # 3. 五大物理工位全息定位圈 + 工位间发光能量路径弧
         zones = [
             (-1.12, -0.32, "01 原茶", ROLE_A_HEX, self._stage in (WorkflowStage.ASK_RAW_CAPTURE, WorkflowStage.CONFIRM_RAW_IMAGE)),
             (-0.42, -0.38, "交接区", ROLE_C_HEX, self._stage in (WorkflowStage.ARM1_RUNNING, WorkflowStage.ASK_FEED_TEA)),
@@ -707,41 +738,64 @@ class DualArmDigitalTwinWidget(QWidget):
             (0.62, -0.38, "静泡区", ROLE_A_HEX, self._stage in (WorkflowStage.ARM2_STEEP_RUNNING, WorkflowStage.WAIT_STEEP)),
             (1.12, -0.32, "04 观察", ROLE_B_HEX, self._stage in (WorkflowStage.ARM2_OBSERVE_RUNNING, WorkflowStage.ASK_BREW_CAPTURE, WorkflowStage.CONFIRM_BREW_IMAGE, WorkflowStage.AI_ANALYZING, WorkflowStage.COMPLETED)),
         ]
-        for zx, zy, zname, zcol, zact in zones:
-            pt = self._project(zx, zy, 0.0, cx, cy, scale)
+        zone_pts = [self._project(zx, zy, 0.0, cx, cy, scale) for zx, zy, *_ in zones]
+        for zi in range(len(zone_pts) - 1):
+            p_a, p_b = zone_pts[zi], zone_pts[zi + 1]
+            ctrl = QPointF((p_a.x() + p_b.x()) * 0.5, min(p_a.y(), p_b.y()) - 22.0)
+            arc = QPainterPath(p_a)
+            arc.quadTo(ctrl, p_b)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(0, 240, 255, 72), 1.4, Qt.DashLine))
+            p.drawPath(arc)
+            # 沿工位弧线游走的能量光珠
+            orb_p = arc.pointAtPercent((self._phase / (2.0 * math.pi) + zi * 0.25) % 1.0)
+            p.setBrush(QColor(0, 255, 157, 220))
+            p.setPen(Qt.NoPen)
+            p.drawEllipse(orb_p, 2.6, 2.6)
+
+        for idx_z, (zx, zy, zname, zcol, zact) in enumerate(zones):
+            pt = zone_pts[idx_z]
             zc = QColor(zcol)
             if zact:
-                rr = 18.0 + 7.0 * pulse
+                rr = 18.0 + 8.0 * pulse
                 zc_halo = QColor(zc)
-                zc_halo.setAlpha(int(120 - 70 * pulse))
+                zc_halo.setAlpha(int(135 - 75 * pulse))
                 p.setBrush(Qt.NoBrush)
-                p.setPen(QPen(zc_halo, 2.0))
+                p.setPen(QPen(zc_halo, 2.2))
                 p.drawEllipse(pt, rr, rr * 0.48)
 
             zc_fill = QColor(zc)
-            zc_fill.setAlpha(70 if zact else 28)
+            zc_fill.setAlpha(75 if zact else 30)
             p.setBrush(zc_fill)
             p.setPen(QPen(zc, 1.8 if zact else 1.0))
             p.drawEllipse(pt, 15.0, 7.5)
 
-            # 当前激活工位绘制全息茶杯光柱
+            # 当前激活工位绘制全息茶杯光柱 + 升腾微粒
             if zact:
-                beam = QLinearGradient(pt.x(), pt.y() - 42, pt.x(), pt.y())
+                beam = QLinearGradient(pt.x(), pt.y() - 48, pt.x(), pt.y())
                 c_top = QColor(zc)
                 c_top.setAlpha(0)
                 c_bot = QColor(zc)
-                c_bot.setAlpha(95)
+                c_bot.setAlpha(105)
                 beam.setColorAt(0.0, c_top)
                 beam.setColorAt(1.0, c_bot)
-                p.fillRect(QRectF(pt.x() - 10, pt.y() - 42, 20, 42), beam)
-                # 茶杯轮廓
-                p.setBrush(QColor(255, 255, 255, 40))
-                p.setPen(QPen(QColor("#ffffff"), 1.4))
+                p.fillRect(QRectF(pt.x() - 11, pt.y() - 48, 22, 48), beam)
+                p.setBrush(QColor(255, 255, 255, 45))
+                p.setPen(QPen(QColor("#ffffff"), 1.5))
                 p.drawRoundedRect(QRectF(pt.x() - 7, pt.y() - 16, 14, 14), 2, 2)
+                for sp_i in range(4):
+                    st = ((self._phase / (2.0 * math.pi)) + sp_i * 0.25) % 1.0
+                    spx = pt.x() + math.sin(self._phase * 2.0 + sp_i * 1.7) * 6.0
+                    spy = pt.y() - 16.0 - st * 32.0
+                    sc = QColor(zc)
+                    sc.setAlpha(int((1.0 - st) * 210))
+                    p.setBrush(sc)
+                    p.setPen(Qt.NoPen)
+                    p.drawEllipse(QPointF(spx, spy), 2.2, 2.2)
 
-            p.setFont(QFont("Microsoft YaHei", 7, QFont.Bold))
+            p.setFont(QFont("Microsoft YaHei UI", 8, QFont.Bold))
             p.setPen(zc if zact else QColor("#94a3b8"))
-            p.drawText(QRectF(pt.x() - 32, pt.y() + 8, 64, 15), Qt.AlignCenter, zname)
+            p.drawText(QRectF(pt.x() - 34, pt.y() + 8, 68, 16), Qt.AlignCenter, zname)
 
         # 4. 渲染双机械臂 3D 发光骨架（RM65 翡翠绿 + RM75 极光青）
         for base_x, joints, is_rm75, hex_c, tag in (

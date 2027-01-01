@@ -65,31 +65,43 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }
 
 
 CONTROL_UI_STYLE = """
-QMainWindow {
-    background-color: #040914;
-    color: #e2e8f0;
-    font-family: "Microsoft YaHei", "Noto Sans CJK SC", "WenQuanYi Micro Hei", sans-serif;
+QWidget {
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
     font-size: 13px;
+    color: #e2e8f0;
+}
+QMainWindow {
+    background-color: #030711;
+    color: #e2e8f0;
 }
 QLabel {
     color: #cbd5e1;
     background: transparent;
 }
+QWidget#transparentPane {
+    background: transparent;
+    border: none;
+}
+QScrollArea {
+    background: transparent;
+    border: none;
+}
 QCheckBox {
     color: #e2e8f0;
-    spacing: 6px;
+    spacing: 7px;
     font-weight: 600;
+    background: transparent;
 }
 QCheckBox::indicator {
     width: 16px;
     height: 16px;
     border-radius: 4px;
-    border: 1px solid #38bdf8;
-    background: #091428;
+    border: 1px solid #00f0ff;
+    background: #071326;
 }
 QCheckBox::indicator:checked {
-    background: #00f5a0;
-    border: 1px solid #00f5a0;
+    background: #00ff9d;
+    border: 1px solid #00ff9d;
 }
 
 /* 顶部科幻导航指挥栏 */
@@ -329,24 +341,24 @@ QPushButton#btnSecondary:hover {
 }
 
 QPushButton#navStationBtn {
-    background: rgba(10, 22, 44, 210);
+    background: rgba(8, 18, 38, 220);
     color: #94a3b8;
-    border: 1px solid #1e3559;
-    border-left: 3px solid #1e3559;
+    border: 1px solid #1b3256;
+    border-left: 3px solid #26426e;
     border-radius: 6px;
-    padding: 12px 10px;
+    padding: 10px 10px;
     text-align: left;
-    font-size: 13px;
-    font-weight: 800;
+    font-size: 12px;
+    font-weight: 700;
 }
 QPushButton#navStationBtn:hover {
-    background: rgba(16, 36, 70, 235);
+    background: rgba(14, 34, 68, 240);
     color: #f8fafc;
     border: 1px solid #00f0ff;
     border-left: 4px solid #00f0ff;
 }
 QPushButton#navStationBtn[active="true"] {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(0, 240, 255, 55), stop:1 rgba(0, 255, 157, 25));
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(0, 240, 255, 62), stop:1 rgba(0, 255, 157, 26));
     color: #ffffff;
     border: 1px solid #00f0ff;
     border-left: 4px solid #00ff9d;
@@ -456,10 +468,13 @@ QSplitter::handle { background-color: transparent; width: 8px; }
 
 
 DISPLAY_UI_STYLE = """
+QWidget {
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    color: #f8fafc;
+}
 QMainWindow {
     background-color: #030711;
     color: #f8fafc;
-    font-family: "Microsoft YaHei", "Noto Sans CJK SC", "WenQuanYi Micro Hei", sans-serif;
 }
 QLabel { background: transparent; }
 QFrame#headerBar {

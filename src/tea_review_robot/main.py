@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from qtpy.QtCore import Qt
+from qtpy.QtGui import QFont
 from qtpy.QtWidgets import QApplication
 
 from tea_review_robot.ai.deepseek_reviewer import DeepSeekReviewer
@@ -24,6 +25,10 @@ def run_app() -> int:
         QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     app = QApplication(sys.argv)
     app.setApplicationName("珠茶智能辅助审评机器人系统")
+    # 强制全局使用锐利现代无衬线字体，避免 Windows PyQt5 子控件回退到锯齿宋体
+    app_font = QFont("Microsoft YaHei UI", 10)
+    app_font.setStyleStrategy(QFont.PreferAntialias)
+    app.setFont(app_font)
 
     config_mgr = ConfigManager()
     arm_mgr = DualArmManager(config_mgr.config.arm)

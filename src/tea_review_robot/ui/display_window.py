@@ -129,7 +129,8 @@ class SampleGalleryDialog(QDialog):
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
-        self.scroll.setStyleSheet("background:transparent;")
+        self.scroll.setStyleSheet("background:transparent; border:none;")
+        self.scroll.viewport().setStyleSheet("background:transparent;")
         root.addWidget(self.scroll, 1)
 
         self._populate()
@@ -531,12 +532,16 @@ class DisplayWindow(QMainWindow):
 
         self.tbl_compare = QTableWidget(0, 5)
         self.tbl_compare.setHorizontalHeaderLabels(["样号", "状态", "静泡", "整碎", "处置建议"])
-        self.tbl_compare.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.tbl_compare.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.tbl_compare.horizontalHeader().setStretchLastSection(False)
         self.tbl_compare.verticalHeader().setVisible(False)
         self.tbl_compare.setAlternatingRowColors(True)
         self.tbl_compare.setEditTriggers(QTableWidget.NoEditTriggers)
         self.tbl_compare.setSelectionBehavior(QTableWidget.SelectRows)
         self.tbl_compare.setSelectionMode(QTableWidget.SingleSelection)
+        self.tbl_compare.setStyleSheet(
+            "QTableWidget { font-size: 12px; } QHeaderView::section { font-size: 11px; padding: 6px 5px; }"
+        )
         self.tbl_compare.cellClicked.connect(self._on_compare_row_clicked)
         cmp_l.addLayout(cmp_head)
         cmp_l.addWidget(self.tbl_compare, 1)
@@ -544,7 +549,7 @@ class DisplayWindow(QMainWindow):
 
         wings.addLayout(left_wing, 4)
         wings.addLayout(center_wing, 4)
-        wings.addLayout(right_wing, 4)
+        wings.addLayout(right_wing, 5)
         root.addLayout(wings, 1)
 
     def _connect_signals(self) -> None:
@@ -560,7 +565,8 @@ class DisplayWindow(QMainWindow):
         self._refresh_all_data()
 
     def _on_compare_row_clicked(self, row: int, col: int) -> None:
-        if col == self.tbl_compare.columnCount() - 1:
+        # 第 1 列为「感官终审」按钮，由按钮自身弹出评审窗，不触发切行
+        if col == 1:
             return
         if 0 <= row < len(self._compare_row_sids):
             sid = self._compare_row_sids[row]
@@ -826,12 +832,12 @@ class DisplayWindow(QMainWindow):
                 report_parts.append("【评茶员人工复核 · 角色 A】\n" + " | ".join(manual_lines))
             self.txt_ai_report.setPlainText("\n\n".join(report_parts))
 
-        # 动态构建对照表列
+        # 动态构建对照表列：核心决策列置前（样号 | 感官终审 | 处置建议 | 静泡 | 各勾选审评规则），无需横向滚动即可直击终审与结论
         focus_items = list(rules_cfg.focus_items)
-        col_headers = ["样号", "状态", "静泡"] + [
+        col_headers = ["样号", "感官终审", "处置建议", "静泡"] + [
             ("整碎%" if it == "整碎" else ("汤色ΔE" if it == "汤色" else it))
             for it in focus_items
-        ] + ["处置建议", "感官终审"]
+        ]
 
         if self.tbl_compare.columnCount() != len(col_headers):
             self.tbl_compare.setColumnCount(len(col_headers))
@@ -840,25 +846,26 @@ class DisplayWindow(QMainWindow):
         recs = list(self.controller.records.values())
         self._compare_row_sids = [r.sample_id for r in recs]
         self.tbl_compare.setRowCount(len(recs))
-        disp_col = len(col_headers) - 2
-        review_col = len(col_headers) - 1
+        review_col = 1
+        disp_col = 2
 
         for row, r in enumerate(recs):
             self.tbl_compare.setRowHeight(row, 42)
             steep_s = f"{r.steep_actual_s:.0f}s" if r.steep_actual_s > 0 else "--"
-            short_status = "已完成" if "完成" in r.status else ("待检测" if r.status == "待检测" else "进行中")
             disp_s = r.manual_disposition or (r.ai_review.disposition if r.ai_review else "待审评")
 
             vals = [
                 f"{r.sample_id} ({'参照' if r.is_reference else '盲样'})",
-                short_status,
+                "",  # col 1: 人工评审按钮槽位
+                disp_s,
                 steep_s,
             ]
             for it in focus_items:
                 vals.append(self._format_rule_cell(r, it))
-            vals.append(disp_s)
 
             for col, val in enumerate(vals):
+                if col == review_col:
+                    continue
                 item = QTableWidgetItem(val)
                 item.setTextAlignment(Qt.AlignCenter)
                 if col == 0:
@@ -888,10 +895,16 @@ class DisplayWindow(QMainWindow):
                 )
             btn_rev.clicked.connect(lambda _=False, sid=r.sample_id: self._open_manual_review(sid))
             cell_box = QWidget()
+            cell_box.setStyleSheet("background: transparent;")
             cl = QHBoxLayout(cell_box)
             cl.setContentsMargins(4, 4, 4, 4)
+            btn_rev.setMinimumWidth(68)
             cl.addWidget(btn_rev)
             self.tbl_compare.setCellWidget(row, review_col, cell_box)
+
+        self.tbl_compare.resizeColumnsToContents()
+        self.tbl_compare.setColumnWidth(review_col, max(82, self.tbl_compare.columnWidth(review_col)))
+        self.tbl_compare.setColumnWidth(disp_col, max(84, self.tbl_compare.columnWidth(disp_col)))
 
         if view_sid in self._compare_row_sids:
             self.tbl_compare.blockSignals(True)

@@ -13,9 +13,15 @@ import time
 if sys.platform.startswith("win"):
     # 禁用 Windows MSMF 硬件转码探测，防止回退 CAP_MSMF 时单路卡顿 15~30 秒
     os.environ.setdefault("OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS", "0")
+    os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
 
 import cv2
 import numpy as np
+
+try:
+    cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
+except Exception:
+    pass
 
 from tea_review_robot.config.models import CameraRole
 from tea_review_robot.config.settings import CameraConfig
@@ -379,14 +385,17 @@ class SingleCameraWorker:
 
         src = int(dev_str) if dev_str.isdigit() else dev_str
         if is_win:
-            # Windows 下支持自动重连：首开失败或连续断流时释放句柄并重新以 DSHOW 打开
+            # Windows 下支持自动重连（带退避节流，未接相机时不刷屏也不占 CPU）
+            backoff = 1.0
             while not self._stop_event.is_set():
                 cap, first_frame = _open_windows_usb_capture(src, self.cfg.width, self.cfg.height, self.cfg.fps)
                 if cap is None or first_frame is None:
                     self._connected = False
-                    self._status_msg = f"USB 重连中 ({dev_str})"
-                    self._stop_event.wait(1.0)
+                    self._status_msg = f"USB 等待连接 ({dev_str})"
+                    self._stop_event.wait(backoff)
+                    backoff = min(5.0, backoff + 1.0)
                     continue
+                backoff = 1.0
 
                 with self._lock:
                     self._latest_frame = first_frame.copy()
