@@ -1,4 +1,4 @@
-"""独立可选的人工评审弹窗对话框（点击对照表「待评审 / 已评审」弹出，支持查看、修改与保存）。"""
+"""独立可选的人工评审弹窗对话框（角色 A · 评茶员感官复核舱，深空琥珀金 HUD 风格）。"""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from tea_review_robot.config.models import TeaSampleRecord
 
 
 class ManualReviewDialog(QDialog):
-    """查看/编辑单个茶样人工评审意见的弹窗。"""
+    """查看/编辑单个茶样人工评审意见的弹窗（角色 A 感官终审）。"""
 
     DISPOSITIONS = [
         "沿用AI建议",
@@ -35,37 +35,57 @@ class ManualReviewDialog(QDialog):
         self.cleared = False
 
         status_txt = "已评审（可查看/修改）" if record.manual_reviewed else "待评审"
-        self.setWindowTitle(f"人工感官评审 — {record.sample_id}（{record.label}）[{status_txt}]")
-        self.resize(500, 360)
+        self.setWindowTitle(f"角色 A · 人工感官复核 — {record.sample_id}（{record.label}）[{status_txt}]")
+        self.resize(520, 390)
         self.setStyleSheet(
             """
             QDialog {
-                background-color: #f8fafc;
-                color: #0f172a;
-                font-family: "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+                background-color: #050c19;
+                color: #f1f5f9;
+                font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
                 font-size: 13px;
             }
+            QLabel { color: #cbd5e1; background: transparent; }
             QLineEdit, QComboBox, QTextEdit {
-                background-color: #ffffff;
-                color: #0f172a;
-                border: 1px solid #cbd5e1;
+                background-color: #091529;
+                color: #f8fafc;
+                border: 1px solid #26416b;
                 border-radius: 6px;
-                padding: 6px 8px;
+                padding: 7px 9px;
+            }
+            QLineEdit:focus, QComboBox:focus, QTextEdit:focus {
+                border: 1px solid #f59e0b;
+            }
+            QComboBox QAbstractItemView {
+                background-color: #091529;
+                color: #f8fafc;
+                border: 1px solid #f59e0b;
+                selection-background-color: #b45309;
             }
             QPushButton {
-                border: none;
-                border-radius: 6px;
+                border-radius: 7px;
                 padding: 8px 16px;
-                font-weight: 600;
+                font-weight: 700;
                 color: #ffffff;
-                background-color: #2563eb;
+                background-color: #162642;
+                border: 1px solid #2b446e;
             }
-            QPushButton#btnSave { background-color: #059669; }
-            QPushButton#btnSave:hover { background-color: #047857; }
-            QPushButton#btnClear { background-color: #d97706; }
-            QPushButton#btnClear:hover { background-color: #b45309; }
-            QPushButton#btnCancel { background-color: #64748b; }
-            QPushButton#btnCancel:hover { background-color: #475569; }
+            QPushButton#btnSave {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #00c896);
+                color: #03150e;
+                border: 1px solid #00f5a0;
+                font-weight: 800;
+            }
+            QPushButton#btnSave:hover {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10b981, stop:1 #00f5a0);
+            }
+            QPushButton#btnClear {
+                background-color: rgba(245, 158, 11, 45);
+                color: #fbbf24;
+                border: 1px solid #f59e0b;
+            }
+            QPushButton#btnClear:hover { background-color: #d97706; color: #ffffff; }
+            QPushButton#btnCancel:hover { background-color: #21385e; border: 1px solid #38bdf8; }
             """
         )
 
@@ -73,8 +93,15 @@ class ManualReviewDialog(QDialog):
         root.setContentsMargins(18, 16, 18, 16)
         root.setSpacing(12)
 
+        role_tag = QLabel("◈ 角色 A · 评茶规范与感官终审（香气 · 滋味 · 叶底人工把关）")
+        role_tag.setStyleSheet(
+            "background:rgba(245,158,11,30); color:#fbbf24; border:1px solid #f59e0b; "
+            "border-radius:6px; padding:5px 10px; font-size:12px; font-weight:800;"
+        )
+        root.addWidget(role_tag)
+
         hdr = QLabel(f"茶样：{record.sample_id}（{record.label}） · 第 {record.round_no} 轮 · {status_txt}")
-        hdr.setStyleSheet("font-size:15px; font-weight:700; color:#065f46;")
+        hdr.setStyleSheet("font-size:15px; font-weight:800; color:#00f5a0;")
         root.addWidget(hdr)
 
         form = QFormLayout()
@@ -116,7 +143,7 @@ class ManualReviewDialog(QDialog):
         btn_cancel.setObjectName("btnCancel")
         btn_cancel.clicked.connect(self.reject)
 
-        btn_save = QPushButton("保存评审")
+        btn_save = QPushButton("✓ 保存感官评审")
         btn_save.setObjectName("btnSave")
         btn_save.clicked.connect(self.accept)
 

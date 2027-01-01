@@ -53,6 +53,18 @@ from tea_review_robot.config.settings import ConfigManager
 from tea_review_robot.robot.arm_driver import DualArmManager
 from tea_review_robot.robot.trajectory_manager import TrajectoryManager
 from tea_review_robot.ui.display_window import DisplayWindow
+from tea_review_robot.ui.hud_widgets import (
+    ROLE_A_HEX,
+    ROLE_B_HEX,
+    ROLE_C_HEX,
+    ArmTelemetryWidget,
+    BionicHandWidget,
+    CircularCountdownWidget,
+    DualArmDigitalTwinWidget,
+    HudCard,
+    HudGridBackdrop,
+    RoleRelayBar,
+)
 from tea_review_robot.ui.styles import CONTROL_UI_STYLE, bgr_to_qpixmap
 from tea_review_robot.vision.barcode_scanner import BarcodeScanner
 from tea_review_robot.vision.camera_manager import (
@@ -113,20 +125,20 @@ class ControlWindow(QMainWindow):
     # 整体骨架
     # ==================================================================
     def _build_ui(self) -> None:
-        central = QWidget()
+        central = HudGridBackdrop()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
         root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(10)
 
-        # ---- 1. 顶部深色导航与状态栏 ----
+        # ---- 1. 顶部深空科幻导航指挥栏 ----
         nav = QFrame()
         nav.setObjectName("topNavBar")
         nav_l = QHBoxLayout(nav)
         nav_l.setContentsMargins(14, 8, 14, 8)
         nav_l.setSpacing(10)
 
-        brand = QLabel("🍵 珠茶审评控制终端")
+        brand = QLabel("◈ 珠茶审评 · 具身智能控制终端")
         brand.setObjectName("navBrand")
 
         self.lbl_arm1_status = QLabel("● 1号臂 RM65: 检测中")
@@ -176,32 +188,108 @@ class ControlWindow(QMainWindow):
         nav_l.addWidget(btn_estop)
         root.addWidget(nav)
 
-        # ---- 2. 主工作区（3路视频已迁至智慧屏，控制端全宽舒展显示） ----
+        # ---- 2. 主体工作区：左侧科幻任务导航舱 + 右侧全宽核心工位 ----
+        body_row = QHBoxLayout()
+        body_row.setSpacing(10)
+
+        rail = HudCard(accent=ROLE_B_HEX, corner_len=12, animated_chase=False)
+        rail.setFixedWidth(208)
+        rl = QVBoxLayout(rail)
+        rl.setContentsMargins(10, 12, 10, 12)
+        rl.setSpacing(8)
+
+        rail_hdr = QLabel("◈ 任务站导航")
+        rail_hdr.setStyleSheet("color:#00f0ff; font-size:12px; font-weight:900; letter-spacing:1px;")
+        rl.addWidget(rail_hdr)
+
+        self._nav_station_btns: List[QPushButton] = []
+        station_specs = [
+            ("⚡ 主流程协同舱\n    A / C / B 实时接力", 0),
+            ("🦾 双臂示教工坊\n    角色 C · 灵巧手/轨迹", 1),
+            ("🔬 规则视觉中枢\n    角色 A / B · 相机/AI", 2),
+        ]
+        for text, tab_idx in station_specs:
+            b = QPushButton(text)
+            b.setObjectName("navStationBtn")
+            b.setCursor(Qt.PointingHandCursor)
+            b.setProperty("active", "true" if tab_idx == 0 else "false")
+            b.clicked.connect(lambda _=False, i=tab_idx: self._switch_station(i))
+            self._nav_station_btns.append(b)
+            rl.addWidget(b)
+
+        rl.addSpacing(8)
+        role_card = QFrame()
+        role_card.setStyleSheet("background:#040b18; border:1px solid #183056; border-radius:7px;")
+        rcl = QVBoxLayout(role_card)
+        rcl.setContentsMargins(9, 8, 9, 8)
+        rcl.setSpacing(6)
+        rt = QLabel("◈ 三角色战位色标")
+        rt.setStyleSheet("color:#94a3b8; font-size:10px; font-weight:800; border:none;")
+        rcl.addWidget(rt)
+        for badge_txt, col_hex in (
+            ("● 角色 A · 评茶规范/终审", ROLE_A_HEX),
+            ("● 角色 C · 双臂控制/示教", ROLE_C_HEX),
+            ("● 角色 B · 6路视觉/AI审评", ROLE_B_HEX),
+        ):
+            lb = QLabel(badge_txt)
+            lb.setStyleSheet(f"color:{col_hex}; font-size:11px; font-weight:700; border:none;")
+            rcl.addWidget(lb)
+        rl.addWidget(role_card)
+        rl.addStretch()
+
+        btn_rail_disp = QPushButton("📺 唤醒智慧大屏")
+        btn_rail_disp.setObjectName("btnGhost")
+        btn_rail_disp.clicked.connect(self._on_show_display_window)
+        btn_rail_estop = QPushButton("🛑 紧急停止")
+        btn_rail_estop.setObjectName("btnDanger")
+        btn_rail_estop.setMinimumHeight(42)
+        btn_rail_estop.clicked.connect(self.controller.emergency_stop)
+        rl.addWidget(btn_rail_disp)
+        rl.addWidget(btn_rail_estop)
+
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_workflow_tab(), "流程控制")
-        self.tabs.addTab(self._build_trajectory_tab(), "路径示教与绑定")
-        self.tabs.addTab(self._build_settings_tab(), "规则与系统配置")
-        root.addWidget(self.tabs, 1)
+        self.tabs.tabBar().hide()
+        self.tabs.addTab(self._build_workflow_tab(), "⚡ 主流程协同控制（A/B/C 接力）")
+        self.tabs.addTab(self._build_trajectory_tab(), "🦾 双臂示教与路径工坊（角色 C）")
+        self.tabs.addTab(self._build_settings_tab(), "🔬 审评规则与视觉配置（角色 A / B）")
+        self.tabs.currentChanged.connect(self._sync_station_buttons)
+
+        body_row.addWidget(rail)
+        body_row.addWidget(self.tabs, 1)
+        root.addLayout(body_row, 1)
+
+    def _switch_station(self, idx: int) -> None:
+        self.tabs.setCurrentIndex(idx)
+
+    def _sync_station_buttons(self, idx: int) -> None:
+        for i, btn in enumerate(self._nav_station_btns):
+            btn.setProperty("active", "true" if i == idx else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
 
     # ------------------------------------------------------------------
-    # Tab 1: 流程控制（分步引导卡片，零按钮堆砌）
+    # Tab 1: 流程控制（三角色接力 + 分步引导卡片）
     # ------------------------------------------------------------------
     def _build_workflow_tab(self) -> QWidget:
         w = QWidget()
         layout = QVBoxLayout(w)
         layout.setContentsMargins(2, 4, 2, 2)
-        layout.setSpacing(12)
+        layout.setSpacing(10)
 
-        # 1) 顶部茶样选择卡片
-        card_sample = QFrame()
-        card_sample.setObjectName("panelCard")
+        # 0) 三角色实时接力舱（与智慧屏同步点亮）
+        self.role_relay_bar = RoleRelayBar(compact=True)
+        layout.addWidget(self.role_relay_bar)
+
+        # 1) 顶部茶样选择卡片（角色 A）
+        card_sample = HudCard(accent=ROLE_A_HEX, corner_len=10)
         sl = QHBoxLayout(card_sample)
         sl.setContentsMargins(16, 12, 16, 12)
         sl.setSpacing(10)
 
         self.lbl_round = QLabel("第 1 轮")
         self.lbl_round.setStyleSheet(
-            "background:#dbeafe; color:#1d4ed8; font-weight:700; padding:5px 12px; border-radius:6px;"
+            "background:rgba(245,158,11,36); color:#fbbf24; border:1px solid #f59e0b; "
+            "font-weight:800; padding:5px 12px; border-radius:6px;"
         )
         self.cmb_sample = QComboBox()
         self.cmb_sample.setMinimumWidth(190)
@@ -233,16 +321,15 @@ class ControlWindow(QMainWindow):
         sl.addWidget(btn_round)
         layout.addWidget(card_sample)
 
-        # 2) 核心分步引导卡片（Hero Card）
-        hero = QFrame()
-        hero.setObjectName("heroCard")
-        hl = QVBoxLayout(hero)
-        hl.setContentsMargins(22, 18, 22, 20)
-        hl.setSpacing(14)
+        # 2) 核心分步引导卡片（Hero HUD Card + 环形科技倒计时仪表）
+        self.hero_card = HudCard(accent=ROLE_C_HEX, corner_len=15)
+        hl = QVBoxLayout(self.hero_card)
+        hl.setContentsMargins(22, 16, 22, 18)
+        hl.setSpacing(12)
 
         head_row = QHBoxLayout()
         title_box = QVBoxLayout()
-        title_box.setSpacing(4)
+        title_box.setSpacing(5)
         self.lbl_wf_stage = QLabel("就绪 / 请选择茶样开始检测")
         self.lbl_wf_stage.setObjectName("heroStageTitle")
         self.lbl_wf_hint = QLabel("系统将按 UML 流程图逐步引导完成：原茶拍摄 → 双臂投茶注水静泡 → 成品拍摄 → AI 审评。")
@@ -253,10 +340,13 @@ class ControlWindow(QMainWindow):
 
         self.lbl_wf_countdown = QLabel("00:00")
         self.lbl_wf_countdown.setObjectName("heroCountdown")
+        self.lbl_wf_countdown.setFixedHeight(42)
         self.lbl_wf_countdown.setVisible(False)
+        self.wf_countdown_gauge = CircularCountdownWidget(size=102)
 
         head_row.addLayout(title_box, 1)
-        head_row.addWidget(self.lbl_wf_countdown)
+        head_row.addWidget(self.lbl_wf_countdown, 0, Qt.AlignVCenter)
+        head_row.addWidget(self.wf_countdown_gauge, 0, Qt.AlignVCenter)
         hl.addLayout(head_row)
 
         # 动态操作区：每个阶段只展示当前需要点击的 1~2 个按钮
@@ -328,7 +418,7 @@ class ControlWindow(QMainWindow):
         l4.setContentsMargins(0, 6, 0, 0)
         l4.setSpacing(12)
         self.lbl_running_tip = QLabel("双臂自动运行中，请注意工作区安全...")
-        self.lbl_running_tip.setStyleSheet("font-size:14px; font-weight:600; color:#0369a1;")
+        self.lbl_running_tip.setStyleSheet("font-size:14px; font-weight:700; color:#00e5ff;")
         self.btn_skip_wait = QPushButton("⏭  跳过当前等待（调试/演示）")
         self.btn_skip_wait.setObjectName("btnWarningLg")
         self.btn_skip_wait.setVisible(False)
@@ -388,16 +478,28 @@ class ControlWindow(QMainWindow):
         self.stage_stack.addWidget(p_done)
 
         hl.addWidget(self.stage_stack)
-        layout.addWidget(hero)
+        layout.addWidget(self.hero_card)
 
-        # 3) 底部运行日志卡片
-        card_log = QFrame()
-        card_log.setObjectName("panelCard")
+        # 3) 底部双舱：左侧 3D 双臂实时孪生 + 右侧暗色赛博终端日志
+        bot_split = QHBoxLayout()
+        bot_split.setSpacing(10)
+
+        twin_card = HudCard(accent=ROLE_C_HEX, corner_len=12)
+        tw_l = QVBoxLayout(twin_card)
+        tw_l.setContentsMargins(12, 10, 12, 10)
+        tw_l.setSpacing(6)
+        lbl_tw = QLabel("◈ 3D 双臂实时具身数字孪生（角色 C · 同步遥测）")
+        lbl_tw.setStyleSheet("color:#00ff9d; font-size:13px; font-weight:800;")
+        self.ctrl_digital_twin = DualArmDigitalTwinWidget()
+        tw_l.addWidget(lbl_tw)
+        tw_l.addWidget(self.ctrl_digital_twin, 1)
+
+        card_log = HudCard(accent=ROLE_B_HEX, corner_len=12)
         ll = QVBoxLayout(card_log)
         ll.setContentsMargins(14, 10, 14, 12)
         ll.setSpacing(8)
         log_head = QHBoxLayout()
-        lbl_lt = QLabel("系统运行日志")
+        lbl_lt = QLabel("◈ 系统实时运行日志终端")
         lbl_lt.setObjectName("sectionTitle")
         btn_clr_log = QPushButton("清空")
         btn_clr_log.setObjectName("btnSecondary")
@@ -411,7 +513,10 @@ class ControlWindow(QMainWindow):
         self.txt_log.setReadOnly(True)
         ll.addLayout(log_head)
         ll.addWidget(self.txt_log, 1)
-        layout.addWidget(card_log, 1)
+
+        bot_split.addWidget(twin_card, 5)
+        bot_split.addWidget(card_log, 6)
+        layout.addLayout(bot_split, 1)
 
         return w
 
@@ -428,8 +533,9 @@ class ControlWindow(QMainWindow):
         left_col = QVBoxLayout()
         left_col.setSpacing(10)
 
-        # 机械臂与末端控制卡
-        grp_arm = QGroupBox("1. 机械臂拖动示教与末端控制（傲意灵巧手 / 知行夹爪）")
+        # 机械臂与末端控制卡（角色 C）
+        grp_arm = QGroupBox("◈ [角色 C] 1. 机械臂拖动示教与末端控制（傲意灵巧手 / 知行夹爪）")
+        grp_arm.setObjectName("grpRoleC")
         vl_arm = QVBoxLayout(grp_arm)
         vl_arm.setSpacing(8)
 
@@ -445,11 +551,11 @@ class ControlWindow(QMainWindow):
         r1.addWidget(self.btn_drag_toggle)
         vl_arm.addLayout(r1)
 
+        self.arm_telemetry = ArmTelemetryWidget()
+        vl_arm.addWidget(self.arm_telemetry)
+
         self.lbl_joints = QLabel("关节角：--")
-        self.lbl_joints.setStyleSheet(
-            "font-family:monospace; background:#f8fafc; border:1px solid #e2e8f0; padding:6px 8px; border-radius:6px;"
-        )
-        vl_arm.addWidget(self.lbl_joints)
+        self.lbl_joints.setVisible(False)  # 保留属性兼容，由 ArmTelemetryWidget 实时图形化显示
 
         r2 = QHBoxLayout()
         btn_set_home = QPushButton("设为初始位置")
@@ -589,7 +695,14 @@ class ControlWindow(QMainWindow):
             f_grid.addWidget(spn, r_i, c_base + 2)
         f_grid.setColumnStretch(1, 1)
         f_grid.setColumnStretch(4, 1)
-        v_roh.addLayout(f_grid)
+
+        hand_body = QHBoxLayout()
+        hand_body.setSpacing(8)
+        self.bionic_hand = BionicHandWidget()
+        self.bionic_hand.setFixedWidth(168)
+        hand_body.addLayout(f_grid, 1)
+        hand_body.addWidget(self.bionic_hand)
+        v_roh.addLayout(hand_body)
 
         h_act_row = QHBoxLayout()
         self.chk_hand_live = QCheckBox("拖动实时跟随")
@@ -612,7 +725,8 @@ class ControlWindow(QMainWindow):
         self._sync_end_effector_panel()
 
         # 录制模式切换卡（避免连续与路点两套控件同时堆砌）
-        grp_rec = QGroupBox("2. 路径录制（连续采样 / 关键路点切换）")
+        grp_rec = QGroupBox("◈ [角色 C] 2. 路径录制与二次编辑（连续采样 / 关键路点）")
+        grp_rec.setObjectName("grpRoleC")
         vl_rec = QVBoxLayout(grp_rec)
         vl_rec.setSpacing(10)
 
@@ -634,7 +748,7 @@ class ControlWindow(QMainWindow):
         vc.setSpacing(10)
         tip_c = QLabel("提示：点击「开始连续录制」后拖动机械臂，途中点击上方「夹紧/松开」会自动插入夹爪动作节点。")
         tip_c.setWordWrap(True)
-        tip_c.setStyleSheet("color:#64748b; font-size:12px;")
+        tip_c.setStyleSheet("color:#94a3b8; font-size:12px;")
         vc.addWidget(tip_c)
 
         c1 = QHBoxLayout()
@@ -662,7 +776,7 @@ class ControlWindow(QMainWindow):
         c2.addWidget(self.btn_cont_stop)
         vc.addLayout(c2)
         self.lbl_cont_stats = QLabel("未录制（录制中点击上方「夹紧/松开/执行开合度」会自动写入轨迹）")
-        self.lbl_cont_stats.setStyleSheet("color:#0369a1; font-size:12px; font-weight:600;")
+        self.lbl_cont_stats.setStyleSheet("color:#00e5ff; font-size:12px; font-weight:700;")
         vc.addWidget(self.lbl_cont_stats)
         vc.addStretch()
         self.rec_stack.addWidget(p_cont)
@@ -846,8 +960,9 @@ class ControlWindow(QMainWindow):
         root.setContentsMargins(4, 4, 8, 8)
         root.setSpacing(12)
 
-        # 1. 检测规则
-        grp_rules = QGroupBox("精制珠茶检测规则（GB/T 23776-2018 & GB/T 14487-2017）")
+        # 1. 检测规则（角色 A）
+        grp_rules = QGroupBox("◈ [角色 A] 精制珠茶检测规则与阈值（GB/T 23776-2018 & GB/T 14487-2017）")
+        grp_rules.setObjectName("grpRoleA")
         vl_r = QVBoxLayout(grp_rules)
         vl_r.setSpacing(10)
         chk_row = QHBoxLayout()
@@ -888,7 +1003,8 @@ class ControlWindow(QMainWindow):
         row_mid = QHBoxLayout()
         row_mid.setSpacing(12)
 
-        grp_timer = QGroupBox("等待计时参数")
+        grp_timer = QGroupBox("◈ [角色 A/C] 制样等待计时参数")
+        grp_timer.setObjectName("grpRoleA")
         fl_t = QFormLayout(grp_timer)
         fl_t.setSpacing(10)
         self.spn_water_s = QSpinBox()
@@ -899,7 +1015,8 @@ class ControlWindow(QMainWindow):
         fl_t.addRow("静泡等待 (秒):", self.spn_steep_s)
         row_mid.addWidget(grp_timer, 1)
 
-        grp_ai = QGroupBox("DeepSeek AI 审评 API 配置")
+        grp_ai = QGroupBox("◈ [角色 B] DeepSeek AI 审评 API 配置")
+        grp_ai.setObjectName("grpRoleB")
         fl_a = QFormLayout(grp_ai)
         fl_a.setSpacing(10)
         self.edt_ai_url = QLineEdit()
@@ -917,7 +1034,8 @@ class ControlWindow(QMainWindow):
         row_hw = QHBoxLayout()
         row_hw.setSpacing(12)
 
-        grp_arms = QGroupBox("双臂 TCP 直连配置（睿尔曼 SDK）")
+        grp_arms = QGroupBox("◈ [角色 C] 双臂 TCP 直连配置（睿尔曼 SDK）")
+        grp_arms.setObjectName("grpRoleC")
         fl_arm = QFormLayout(grp_arms)
         fl_arm.setSpacing(10)
         self.edt_arm1_ip = QLineEdit()
@@ -931,7 +1049,8 @@ class ControlWindow(QMainWindow):
         fl_arm.addRow(self.chk_arm_mock)
         row_hw.addWidget(grp_arms, 1)
 
-        grp_cam = QGroupBox("6 路摄像头配置（4 路 USB + 2 路 D405）")
+        grp_cam = QGroupBox("◈ [角色 B] 6 路摄像头配置（4 路 USB + 2 路 D405）")
+        grp_cam.setObjectName("grpRoleB")
         fl_cam = QFormLayout(grp_cam)
         fl_cam.setSpacing(8)
         scan_row = QHBoxLayout()
@@ -1063,6 +1182,33 @@ class ControlWindow(QMainWindow):
     def _sync_stage_view(self, stage: WorkflowStage) -> None:
         self.lbl_wf_stage.setText(stage.display_name)
         self.lbl_round.setText(f"第 {self.controller.round_no} 轮")
+        self.role_relay_bar.set_stage(stage)
+
+        # 动态切换主引导卡的角标角色霓虹色
+        if stage in (WorkflowStage.AI_ANALYZING, WorkflowStage.CONFIRM_BREW_IMAGE):
+            self.hero_card.set_accent(ROLE_B_HEX)
+        elif stage in (
+            WorkflowStage.ARM1_RUNNING,
+            WorkflowStage.ARM2_WATER_RUNNING,
+            WorkflowStage.WAIT_WATER,
+            WorkflowStage.ARM2_STEEP_RUNNING,
+            WorkflowStage.WAIT_STEEP,
+            WorkflowStage.ARM2_OBSERVE_RUNNING,
+        ):
+            self.hero_card.set_accent(ROLE_C_HEX)
+        else:
+            self.hero_card.set_accent(ROLE_A_HEX)
+
+        is_waiting_init = stage in (WorkflowStage.WAIT_WATER, WorkflowStage.WAIT_STEEP)
+        if not is_waiting_init:
+            busy = stage in (
+                WorkflowStage.ARM1_RUNNING,
+                WorkflowStage.ARM2_WATER_RUNNING,
+                WorkflowStage.ARM2_STEEP_RUNNING,
+                WorkflowStage.ARM2_OBSERVE_RUNNING,
+                WorkflowStage.AI_ANALYZING,
+            )
+            self.wf_countdown_gauge.set_standby("执行中" if busy else "就绪", busy=busy)
 
         hints = {
             WorkflowStage.IDLE: "请选择茶样后点击「开始检测」，系统将按 UML 流程逐步引导。",
@@ -1112,9 +1258,10 @@ class ControlWindow(QMainWindow):
         elif stage == WorkflowStage.COMPLETED:
             self.stage_stack.setCurrentIndex(7)
 
-    def _on_countdown_updated(self, label: str, remain: int, _total: int) -> None:
+    def _on_countdown_updated(self, label: str, remain: int, total: int) -> None:
         m, s = divmod(max(0, remain), 60)
         self.lbl_wf_countdown.setText(f"{label} {m:02d}:{s:02d}")
+        self.wf_countdown_gauge.set_countdown(label, remain, total)
 
     def _set_pill_style(self, lbl: QLabel, ok: bool) -> None:
         target = "statusPillOk" if ok else "statusPillOff"
@@ -1135,11 +1282,30 @@ class ControlWindow(QMainWindow):
         cam_ok = sum(1 for r in CameraRole if self.cam_mgr.get_status(r)[0])
         self.lbl_cam_status.setText(f"● 相机: {cam_ok}/{len(CameraRole)} 在线")
 
+        # Tab 0 同步刷新控制端 3D 双臂数字孪生（严格非阻塞）
+        if self.tabs.currentIndex() == 0:
+            ok1, j1 = a1.get_joint_degrees(non_blocking=True)
+            ok2, j2 = a2.get_joint_degrees(non_blocking=True)
+            self.ctrl_digital_twin.update_state(
+                a1_online=bool(ok1 and a1.is_connected),
+                j1=j1,
+                a2_online=bool(ok2 and a2.is_connected),
+                j2=j2,
+                stage=self.controller.stage,
+            )
+
         # 仅在「路径示教与绑定」页签时非阻塞读取关节角，绝不卡死 Qt 主线程
         if self.tabs.currentIndex() == 1:
             arm_id = ArmId(self.cmb_teach_arm.currentData())
             drv = self.arm_mgr.get_arm(arm_id)
             ok, joints = drv.get_joint_degrees(non_blocking=True)
+            self.arm_telemetry.update_telemetry(
+                arm_name=arm_id.display_name,
+                dof=arm_id.dof,
+                connected=bool(ok and drv.is_connected),
+                joints=joints if ok else [],
+                drag=drv.is_drag_teaching,
+            )
             if ok:
                 self.lbl_joints.setText("关节角: " + "  ".join(f"J{i+1}:{j:6.2f}°" for i, j in enumerate(joints)))
             else:
@@ -1389,8 +1555,12 @@ class ControlWindow(QMainWindow):
                 sld.setValue(v)
         finally:
             self._hand_slider_suppress = False
+        if hasattr(self, "bionic_hand"):
+            self.bionic_hand.set_pose(self._current_hand_ui_pose())
 
     def _on_hand_slider_changed(self, _val: int) -> None:
+        if hasattr(self, "bionic_hand"):
+            self.bionic_hand.set_pose(self._current_hand_ui_pose())
         if self._hand_slider_suppress or not self.chk_hand_live.isChecked():
             return
         self._hand_follow_timer.start()
