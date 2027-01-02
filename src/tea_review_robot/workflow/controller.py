@@ -28,6 +28,8 @@ from tea_review_robot.robot.trajectory_manager import TrajectoryManager
 from tea_review_robot.vision.barcode_scanner import BarcodeScanner
 from tea_review_robot.vision.camera_manager import CameraManager
 from tea_review_robot.vision.tea_analyzer import analyze_dry_tea, analyze_tea_soup
+from tea_review_robot.vision.water_flow_detector import WaterFlowDetector
+from tea_review_robot.vision.yolo_detector import TeaYoloARDetector
 
 
 class WorkflowStage(str, Enum):
@@ -116,6 +118,8 @@ class WorkflowController(QObject):
         self.cam_mgr = cam_mgr
         self.scanner = scanner
         self.reviewer = reviewer
+        self.yolo_detector = TeaYoloARDetector(config_mgr.config.vision_ai)
+        self.water_detector = WaterFlowDetector(config_mgr.config.vision_ai)
 
         self.round_no: int = 1
         self.stage: WorkflowStage = WorkflowStage.IDLE
@@ -364,6 +368,14 @@ class WorkflowController(QObject):
         rec.timestamps["raw_captured"] = time.time()
 
         self._log(f"[{rec.sample_id}] 原茶拍摄完成：{dry_feat.summary}")
+        if self.config_mgr.config.vision_ai.enable_raw_yolo_ar:
+            try:
+                ar_dets = self.yolo_detector.detect_sync(frame)
+                ball_cnt = sum(1 for d in ar_dets if d.is_target)
+                if ball_cnt > 0:
+                    self._log(f"[{rec.sample_id}] ◈ AR物体识别({self.yolo_detector.engine_name})：锁定茶球 ×{ball_cnt}（共 {len(ar_dets)} 个目标）")
+            except Exception:
+                pass
         self.raw_image_updated.emit(str(raw_path), dry_feat.annotated_image_path)
         self._set_stage(WorkflowStage.CONFIRM_RAW_IMAGE)
 
@@ -416,24 +428,83 @@ class WorkflowController(QObject):
         )
         self._worker_thread.start()
 
-    def _run_countdown(self, label: str, total_seconds: int) -> Tuple[bool, float]:
-        """阻塞等待指定秒数，期间每秒发出倒计时信号，支持跳过或急停中止。"""
+    def reconfigure_vision_ai(self) -> Tuple[bool, str]:
+        """应用最新的 YOLO/AR 原茶识别与取水断流检测配置。"""
+        ok, msg = self.yolo_detector.configure(self.config_mgr.config.vision_ai)
+        self.water_detector.cfg = self.config_mgr.config.vision_ai
+        self._log(msg)
+        return ok, msg
+
+    def _resolve_water_camera_role(self) -> CameraRole:
+        raw_val = (self.config_mgr.config.vision_ai.water_camera_role or "wrist_rm75").strip()
+        try:
+            return CameraRole(raw_val)
+        except Exception:
+            return CameraRole.WRIST_RM75
+
+    def _run_countdown(
+        self,
+        label: str,
+        total_seconds: int,
+        monitor_water_cutoff: bool = False,
+    ) -> Tuple[bool, float]:
+        """阻塞等待指定秒数，期间发出倒计时信号；取水阶段旁路挂载 AI/AR 断流检测，原有倒计时与跳过完全兜底。"""
         self._skip_wait_event.clear()
         t_start = time.monotonic()
         total = max(0, int(total_seconds))
-        while True:
-            elapsed = time.monotonic() - t_start
-            remain = max(0, int(round(total - elapsed)))
-            self.countdown_updated.emit(label, remain, total)
-            if remain <= 0:
-                return True, round(elapsed, 2)
-            if self._stop_event.is_set():
-                return False, round(elapsed, 2)
-            if self._skip_wait_event.is_set():
-                self._log(f"已手动跳过「{label}」（实际已等待 {elapsed:.1f}s）")
-                self.countdown_updated.emit(label, 0, total)
-                return True, round(elapsed, 2)
-            time.sleep(0.25)
+
+        vai = self.config_mgr.config.vision_ai
+        use_water_ai = bool(monitor_water_cutoff and vai.enable_water_cutoff_detect)
+        water_role = self._resolve_water_camera_role()
+        last_seen_logged = False
+        if use_water_ai:
+            self.water_detector.start_session(vai)
+            self._log(
+                f"◈ 启动 AI/AR 取水断流监测（镜头：{water_role.display_name}，"
+                f"保护期 {vai.water_min_guard_s:.0f}s，断流确认 {vai.water_stop_confirm_s:.1f}s，原倒计时继续兜底）"
+            )
+
+        try:
+            while True:
+                elapsed = time.monotonic() - t_start
+                remain = max(0, int(round(total - elapsed)))
+                self.countdown_updated.emit(label, remain, total)
+
+                if use_water_ai:
+                    w_frame = self.cam_mgr.get_frame(water_role)
+                    if w_frame is not None:
+                        yolo_has_water = None
+                        w_cls = (vai.water_yolo_class or "").strip().lower()
+                        if w_cls and (vai.yolo_model_path or "").strip():
+                            try:
+                                dets = self.yolo_detector.detect_sync(w_frame)
+                                yolo_has_water = any(w_cls in d.label.lower() for d in dets)
+                            except Exception:
+                                yolo_has_water = None
+                        snap = self.water_detector.update(w_frame, yolo_water_detected=yolo_has_water)
+                        if snap.has_seen_flow and not last_seen_logged:
+                            last_seen_logged = True
+                            self._log(f"◈ [AR 水流监测] 已确认稳定出水（强度 {snap.flow_score:.0f}%），开始监测断流...")
+                        if snap.triggered:
+                            self._log(
+                                f"✓ [AI/AR 断流确认] 连续 {snap.stop_target_s:.1f}s 无水流（已取水 {elapsed:.1f}s），"
+                                "自动结束取水等待，准备执行机械臂2移杯至静泡区！"
+                            )
+                            self.countdown_updated.emit(label, 0, total)
+                            return True, round(elapsed, 2)
+
+                if remain <= 0:
+                    return True, round(elapsed, 2)
+                if self._stop_event.is_set():
+                    return False, round(elapsed, 2)
+                if self._skip_wait_event.is_set():
+                    self._log(f"已手动跳过「{label}」（实际已等待 {elapsed:.1f}s）")
+                    self.countdown_updated.emit(label, 0, total)
+                    return True, round(elapsed, 2)
+                time.sleep(0.12 if use_water_ai else 0.25)
+        finally:
+            if use_water_ai:
+                self.water_detector.stop_session()
 
     def _run_robot_brewing_sequence(self, sample_id: str) -> None:
         self._busy = True
@@ -506,7 +577,7 @@ class WorkflowController(QObject):
             water_target = self.config_mgr.config.timer.water_wait_seconds
             rec.water_wait_target_s = water_target
             self._log(f"[{sample_id}] 开始等待取水结束（设定 {water_target} 秒）")
-            ok_wait, actual_water = self._run_countdown("等待取水结束", water_target)
+            ok_wait, actual_water = self._run_countdown("等待取水结束", water_target, monitor_water_cutoff=True)
             rec.water_wait_actual_s = actual_water
             rec.timestamps["water_end"] = time.time()
             if not ok_wait:
@@ -641,6 +712,7 @@ class WorkflowController(QObject):
     def emergency_stop(self) -> None:
         self._stop_event.set()
         self._skip_wait_event.set()
+        self.water_detector.stop_session()
         self.arm_mgr.emergency_stop_all()
         self._log("🛑 已触发全局急停！双臂已停止运动。")
         self._set_stage(WorkflowStage.IDLE)

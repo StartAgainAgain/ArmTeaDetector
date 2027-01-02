@@ -12,6 +12,7 @@ from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QGridLayout,
@@ -67,6 +68,7 @@ from tea_review_robot.ui.hud_widgets import (
     make_hud_header,
 )
 from tea_review_robot.ui.styles import CONTROL_UI_STYLE, bgr_to_qpixmap
+from tea_review_robot.ui.water_roi_dialog import WaterRoiDialog
 from tea_review_robot.vision.barcode_scanner import BarcodeScanner
 from tea_review_robot.vision.camera_manager import (
     CameraManager,
@@ -1080,7 +1082,7 @@ class ControlWindow(QMainWindow):
         left_col.addWidget(grp_arms)
         left_col.addStretch()
 
-        # 右列：角色 B（DeepSeek AI + 6 路混合摄像头）
+        # 右列：角色 B（DeepSeek AI + 6 路混合摄像头 + AI/AR 视觉增强）
         right_col = QVBoxLayout()
         right_col.setSpacing(12)
 
@@ -1160,6 +1162,88 @@ class ControlWindow(QMainWindow):
         fl_cam.addRow(self.chk_cam_mock)
         vl_c.addLayout(fl_cam)
         right_col.addWidget(grp_cam)
+
+        # 6. AI / AR 视觉增强插件配置（原茶 YOLO + RM75 D405 取水断流监测）
+        grp_vai = HudCard(accent=ROLE_B_HEX, corner_len=12, animated_chase=False)
+        vl_v = QVBoxLayout(grp_vai)
+        vl_v.setContentsMargins(16, 12, 16, 14)
+        vl_v.setSpacing(8)
+        vl_v.addWidget(make_hud_header("ROLE B", "AI / AR 视觉增强（原茶 YOLO 物体识别 & 取水断流自动识别）", ROLE_B_HEX))
+        fl_v = QFormLayout()
+        fl_v.setSpacing(8)
+
+        self.chk_enable_yolo_ar = QCheckBox("启用原茶阶段 YOLO / 通用 AR 物体识别（实时标注茶球）")
+        fl_v.addRow(self.chk_enable_yolo_ar)
+
+        m_row = QHBoxLayout()
+        m_row.setSpacing(6)
+        self.edt_yolo_model = QLineEdit()
+        self.edt_yolo_model.setPlaceholderText("留空使用内置通用茶球模型；支持加载 .onnx / .pt")
+        btn_browse_yolo = QPushButton("浏览模型")
+        btn_browse_yolo.setObjectName("btnSecondary")
+        btn_browse_yolo.clicked.connect(self._on_browse_yolo_model)
+        btn_reset_yolo = QPushButton("通用模型")
+        btn_reset_yolo.setObjectName("btnGhost")
+        btn_reset_yolo.clicked.connect(lambda: self.edt_yolo_model.clear())
+        m_row.addWidget(self.edt_yolo_model, 1)
+        m_row.addWidget(btn_browse_yolo)
+        m_row.addWidget(btn_reset_yolo)
+        fl_v.addRow("YOLO 权重:", m_row)
+
+        y_opt = QHBoxLayout()
+        self.spn_yolo_conf = QDoubleSpinBox()
+        self.spn_yolo_conf.setRange(0.10, 0.95)
+        self.spn_yolo_conf.setSingleStep(0.05)
+        self.spn_yolo_conf.setDecimals(2)
+        self.edt_yolo_classes = QLineEdit()
+        self.edt_yolo_classes.setPlaceholderText("茶球,碎片,茶梗,茶盘")
+        y_opt.addWidget(QLabel("置信度:"))
+        y_opt.addWidget(self.spn_yolo_conf)
+        y_opt.addSpacing(8)
+        y_opt.addWidget(QLabel("类别名:"))
+        y_opt.addWidget(self.edt_yolo_classes, 1)
+        fl_v.addRow("识别参数:", y_opt)
+
+        self.chk_enable_water_ai = QCheckBox("启用取水断流 AI/AR 检测（断流确认后自动移杯至静泡区，原倒计时兜底）")
+        fl_v.addRow(self.chk_enable_water_ai)
+
+        w_cam_row = QHBoxLayout()
+        w_cam_row.setSpacing(6)
+        self.cmb_water_cam = QComboBox()
+        for r_role in CameraRole:
+            self.cmb_water_cam.addItem(r_role.display_name, r_role.value)
+        btn_roi = QPushButton("⊞ 标定出水口 ROI")
+        btn_roi.setObjectName("btnSuccess")
+        btn_roi.clicked.connect(self._on_calibrate_water_roi)
+        w_cam_row.addWidget(self.cmb_water_cam, 1)
+        w_cam_row.addWidget(btn_roi)
+        fl_v.addRow("盯水流镜头:", w_cam_row)
+
+        self._water_roi_cache: List[float] = [0.28, 0.16, 0.44, 0.66]
+        self.lbl_water_roi = QLabel("ROI: [0.28, 0.16, 0.44, 0.66]")
+        self.lbl_water_roi.setStyleSheet("color:#67e8f9; font-family:Consolas; font-size:11px;")
+        fl_v.addRow("出水口区域:", self.lbl_water_roi)
+
+        w_prm = QHBoxLayout()
+        self.spn_water_guard = QDoubleSpinBox()
+        self.spn_water_guard.setRange(0.5, 30.0)
+        self.spn_water_guard.setDecimals(1)
+        self.spn_water_stop_s = QDoubleSpinBox()
+        self.spn_water_stop_s.setRange(0.5, 15.0)
+        self.spn_water_stop_s.setDecimals(1)
+        self.spn_water_th = QDoubleSpinBox()
+        self.spn_water_th.setRange(3.0, 80.0)
+        self.spn_water_th.setDecimals(1)
+        w_prm.addWidget(QLabel("保护期(s):"))
+        w_prm.addWidget(self.spn_water_guard)
+        w_prm.addWidget(QLabel("断流确认(s):"))
+        w_prm.addWidget(self.spn_water_stop_s)
+        w_prm.addWidget(QLabel("水流阈值:"))
+        w_prm.addWidget(self.spn_water_th)
+        fl_v.addRow("断流防抖:", w_prm)
+
+        vl_v.addLayout(fl_v)
+        right_col.addWidget(grp_vai)
         right_col.addStretch()
 
         cols.addLayout(left_col, 5)
@@ -2287,6 +2371,43 @@ class ControlWindow(QMainWindow):
         self.spn_wb_val.setValue(cfg.camera.white_balance_value)
         self.chk_cam_mock.setChecked(cfg.camera.mock_mode)
 
+        vai = cfg.vision_ai
+        self.chk_enable_yolo_ar.setChecked(vai.enable_raw_yolo_ar)
+        self.edt_yolo_model.setText(vai.yolo_model_path)
+        self.spn_yolo_conf.setValue(vai.yolo_conf_threshold)
+        self.edt_yolo_classes.setText(vai.yolo_class_names)
+        self.chk_enable_water_ai.setChecked(vai.enable_water_cutoff_detect)
+        w_idx = self.cmb_water_cam.findData(vai.water_camera_role)
+        if w_idx >= 0:
+            self.cmb_water_cam.setCurrentIndex(w_idx)
+        self._water_roi_cache = list(vai.water_roi) if len(vai.water_roi) == 4 else [0.28, 0.16, 0.44, 0.66]
+        self.lbl_water_roi.setText(f"ROI: {[round(x, 3) for x in self._water_roi_cache]}")
+        self.spn_water_guard.setValue(vai.water_min_guard_s)
+        self.spn_water_stop_s.setValue(vai.water_stop_confirm_s)
+        self.spn_water_th.setValue(vai.water_flow_threshold)
+
+    def _on_browse_yolo_model(self) -> None:
+        fpath, _ = QFileDialog.getOpenFileName(
+            self,
+            "选择训练好的 YOLO 模型权重",
+            str(self.config_mgr.models_dir),
+            "YOLO 模型 (*.onnx *.pt);;所有文件 (*.*)",
+        )
+        if fpath:
+            self.edt_yolo_model.setText(fpath)
+
+    def _on_calibrate_water_roi(self) -> None:
+        role_val = self.cmb_water_cam.currentData() or CameraRole.WRIST_RM75.value
+        try:
+            role = CameraRole(role_val)
+        except Exception:
+            role = CameraRole.WRIST_RM75
+        dlg = WaterRoiDialog(self.cam_mgr, role, self._water_roi_cache, parent=self)
+        if dlg.exec_() == WaterRoiDialog.Accepted:
+            self._water_roi_cache = dlg.get_roi()
+            self.lbl_water_roi.setText(f"ROI: {self._water_roi_cache}")
+            self._append_log(f"已更新出水口检测 ROI（{role.display_name}）：{self._water_roi_cache}，请点击「保存并立即应用」生效。")
+
     def _on_scan_usb(self) -> None:
         devs = list_connected_usb_cameras()
         if not devs:
@@ -2352,8 +2473,20 @@ class ControlWindow(QMainWindow):
         cfg.camera.white_balance_value = int(self.spn_wb_val.value())
         cfg.camera.mock_mode = self.chk_cam_mock.isChecked()
 
+        cfg.vision_ai.enable_raw_yolo_ar = self.chk_enable_yolo_ar.isChecked()
+        cfg.vision_ai.yolo_model_path = self.edt_yolo_model.text().strip()
+        cfg.vision_ai.yolo_conf_threshold = float(self.spn_yolo_conf.value())
+        cfg.vision_ai.yolo_class_names = self.edt_yolo_classes.text().strip() or "茶球,碎片,茶梗,茶盘"
+        cfg.vision_ai.enable_water_cutoff_detect = self.chk_enable_water_ai.isChecked()
+        cfg.vision_ai.water_camera_role = str(self.cmb_water_cam.currentData() or CameraRole.WRIST_RM75.value)
+        cfg.vision_ai.water_roi = list(self._water_roi_cache)
+        cfg.vision_ai.water_min_guard_s = float(self.spn_water_guard.value())
+        cfg.vision_ai.water_stop_confirm_s = float(self.spn_water_stop_s.value())
+        cfg.vision_ai.water_flow_threshold = float(self.spn_water_th.value())
+
         self.config_mgr.save(cfg)
         self.controller.reviewer.update_config(cfg.ai, cfg.rules)
+        self.controller.reconfigure_vision_ai()
         if arm_changed:
             self.arm_mgr.reconfigure(cfg.arm)
         self.cam_mgr.reconfigure(cfg.camera)
@@ -2361,7 +2494,7 @@ class ControlWindow(QMainWindow):
         self.controller.records_updated.emit()
 
         self._append_log("✓ 已保存并应用全部系统配置。")
-        QMessageBox.information(self, "配置已保存", "规则、计时、AI、双臂与 6 路摄像头（4 USB + 2 D405）配置已保存并生效。")
+        QMessageBox.information(self, "配置已保存", "规则、计时、AI/AR 视觉增强、双臂与 6 路摄像头配置已保存并生效。")
 
     def closeEvent(self, event) -> None:
         self._ui_timer.stop()

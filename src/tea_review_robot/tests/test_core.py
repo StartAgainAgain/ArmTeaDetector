@@ -188,6 +188,71 @@ class TestTeaReviewRobot(unittest.TestCase):
         control_win.close()
         display_win.close()
 
+    def test_05_yolo_ar_and_water_cutoff_state_machine(self):
+        """验证原茶通用 AR 茶球识别及 RM75 D405 取水断流三态防抖状态机。"""
+        import cv2
+        import numpy as np
+        from tea_review_robot.config.settings import VisionAIConfig
+        from tea_review_robot.vision.water_flow_detector import WaterFlowDetector, WaterFlowState
+        from tea_review_robot.vision.yolo_detector import TeaYoloARDetector
+
+        # 1. 原茶通用 AR 物体识别：在 Mock 干茶帧上应检出茶球
+        raw_frame = self.cam_mgr.get_frame(CameraRole.RAW)
+        det = TeaYoloARDetector(VisionAIConfig(enable_raw_yolo_ar=True, yolo_model_path=""))
+        objs = det.detect_sync(raw_frame)
+        self.assertTrue(any(o.is_target and o.label == "茶球" for o in objs))
+
+        # 2. 取水断流状态机：保护期 + 稳定水流 -> 短暂抖动不误触 -> 连续无水流 3s 触发断流
+        wcfg = VisionAIConfig(
+            water_min_guard_s=2.0,
+            water_flow_threshold=12.0,
+            water_stop_confirm_s=3.0,
+        )
+        wd = WaterFlowDetector(wcfg)
+        wd.start_session(wcfg, now_t=0.0)
+
+        rng = np.random.default_rng(7)
+        base_bg = np.full((480, 640, 3), (38, 42, 46), dtype=np.uint8)
+
+        def _make_pouring_frame(step_i: int) -> np.ndarray:
+            f = base_bg.copy()
+            # 在中央 ROI 绘制模拟高频闪烁向下流动的白亮水柱
+            for y in range(90, 380, 12):
+                y_off = (y + step_i * 7) % 300 + 85
+                x_jit = int(rng.integers(-4, 5))
+                cv2.line(f, (315 + x_jit, y_off), (325 + x_jit, min(400, y_off + 18)), (225, 240, 250), 6)
+            return f
+
+        # t = 0.0 -> 3.0s 持续注水，应进入 FLOWING 且不触发断流
+        t = 0.0
+        for i in range(1, 16):
+            t = i * 0.2
+            snap = wd.update(_make_pouring_frame(i), now_t=t)
+            self.assertFalse(snap.triggered)
+        self.assertEqual(wd.get_snapshot().state, WaterFlowState.FLOWING)
+
+        # t = 3.2 -> 3.8s 短暂静止 0.6s 再恢复水流，不应误触发且应清零断流计时
+        for i in range(3):
+            t += 0.2
+            snap = wd.update(base_bg, now_t=t)
+            self.assertFalse(snap.triggered)
+        for i in range(5):
+            t += 0.2
+            snap = wd.update(_make_pouring_frame(50 + i), now_t=t)
+            self.assertFalse(snap.triggered)
+        self.assertEqual(wd.get_snapshot().stop_elapsed_s, 0.0)
+
+        # 彻底断流：连续静止 4.0s（超过 3.0s 确认阈值），必须触发断流
+        triggered = False
+        for _ in range(25):
+            t += 0.2
+            snap = wd.update(base_bg, now_t=t)
+            if snap.triggered:
+                triggered = True
+                break
+        self.assertTrue(triggered)
+        self.assertEqual(wd.get_snapshot().state, WaterFlowState.STOPPED)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

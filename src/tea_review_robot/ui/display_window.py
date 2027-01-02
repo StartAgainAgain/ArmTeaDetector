@@ -46,6 +46,8 @@ from tea_review_robot.ui.manual_review_dialog import ManualReviewDialog
 from tea_review_robot.ui.styles import DISPLAY_UI_STYLE, bgr_to_qpixmap, load_image_to_qpixmap
 from tea_review_robot.vision.barcode_scanner import BarcodeScanner
 from tea_review_robot.vision.camera_manager import CameraManager
+from tea_review_robot.vision.water_flow_detector import draw_water_ar_on_pixmap
+from tea_review_robot.vision.yolo_detector import draw_yolo_ar_on_pixmap
 from tea_review_robot.workflow.controller import WorkflowController, WorkflowStage
 
 
@@ -259,6 +261,7 @@ class DisplayWindow(QMainWindow):
         self._cam_boxes: Dict[CameraRole, HudCameraBox] = {}
         self._view_sample_id: Optional[str] = None
         self._compare_row_sids: List[str] = []
+        self._ar_scan_phase: float = 0.0
 
         self.setWindowTitle("珠茶智能辅助审评机器人 — 具身智能指挥大屏")
         self.resize(1600, 920)
@@ -363,18 +366,22 @@ class DisplayWindow(QMainWindow):
         cam_grid.setSpacing(5)
         cam_specs = [
             (CameraRole.OVERVIEW, 0, 0, "CH-01", "全局场景", ROLE_B_HEX, False),
-            (CameraRole.RAW, 0, 1, "CH-02", "原料原茶", ROLE_A_HEX, False),
+            (CameraRole.RAW, 0, 1, "CH-02", "原料原茶", ROLE_A_HEX, True),
             (CameraRole.WRIST_RM65, 1, 0, "D405-1", "RM65识码", ROLE_C_HEX, True),
-            (CameraRole.WRIST_RM75, 1, 1, "D405-2", "RM75腕部", ROLE_C_HEX, False),
+            (CameraRole.WRIST_RM75, 1, 1, "D405-2", "RM75腕部", ROLE_C_HEX, True),
             (CameraRole.BREW1, 2, 0, "CH-03", "成品1主视", ROLE_B_HEX, False),
             (CameraRole.BREW2, 2, 1, "CH-04", "成品2副视", ROLE_B_HEX, False),
         ]
-        for role, r_i, c_i, ch_tag, title, accent, qr_flag in cam_specs:
-            box = HudCameraBox(ch_tag, title, accent=accent, show_qr_badge=qr_flag)
+        for role, r_i, c_i, ch_tag, title, accent, badge_flag in cam_specs:
+            box = HudCameraBox(ch_tag, title, accent=accent, show_qr_badge=badge_flag)
             self._cam_boxes[role] = box
             self._live_labels[role] = box.img_label
-            if qr_flag and box.lbl_qr_badge is not None:
+            if role == CameraRole.WRIST_RM65 and box.lbl_qr_badge is not None:
                 self.lbl_wrist_code = box.lbl_qr_badge
+            elif role == CameraRole.RAW and box.lbl_qr_badge is not None:
+                box.lbl_qr_badge.setText("AR 待识别")
+            elif role == CameraRole.WRIST_RM75 and box.lbl_qr_badge is not None:
+                box.lbl_qr_badge.setText("AR 断流待命")
             cam_grid.addWidget(box, r_i, c_i)
         for r_i in range(3):
             cam_grid.setRowStretch(r_i, 1)
@@ -655,7 +662,13 @@ class DisplayWindow(QMainWindow):
         except Exception:
             pass
 
-        # 2. 刷新 6 路混合视频流与在线呼吸灯
+        # 2. 刷新 6 路混合视频流与在线呼吸灯（旁路挂载原茶 YOLO/AR 与 RM75 取水断流 AR 叠层）
+        self._ar_scan_phase = (self._ar_scan_phase + 0.06) % 1.0
+        vai = self.controller.config_mgr.config.vision_ai
+        water_role = self.controller._resolve_water_camera_role()
+        water_active = self.controller.water_detector.is_active()
+        water_snap = self.controller.water_detector.get_snapshot() if water_active else None
+
         for role, lbl in self._live_labels.items():
             online, _ = self.cam_mgr.get_status(role)
             if role in self._cam_boxes:
@@ -673,8 +686,58 @@ class DisplayWindow(QMainWindow):
                         "border-radius:3px; padding:0px 5px; font-size:9px; font-weight:900;"
                     )
                     self.controller.barcode_detected.emit(self._last_wrist_code)
+            elif role == CameraRole.RAW and vai.enable_raw_yolo_ar:
+                self.controller.yolo_detector.submit_frame(frame)
+
             pix = bgr_to_qpixmap(frame, lbl.width() - 4, lbl.height() - 4)
             if not pix.isNull():
+                if role == CameraRole.RAW and vai.enable_raw_yolo_ar:
+                    y_dets, y_size, y_eng = self.controller.yolo_detector.get_snapshot()
+                    pix = draw_yolo_ar_on_pixmap(pix, y_size, y_dets, y_eng)
+                    badge = self._cam_boxes[role].lbl_qr_badge
+                    if badge is not None:
+                        ball_cnt = sum(1 for d in y_dets if d.is_target)
+                        if ball_cnt > 0:
+                            badge.setText(f"◈ 茶球 ×{ball_cnt}")
+                            badge.setStyleSheet(
+                                "background:#00ff9d; color:#030812; border:1px solid #6ee7b7; "
+                                "border-radius:3px; padding:0px 5px; font-size:9px; font-weight:900;"
+                            )
+                        else:
+                            badge.setText("AR 扫描中")
+                            badge.setStyleSheet(
+                                "background:rgba(0,240,255,30); color:#00f0ff; border:1px solid #00f0ff; "
+                                "border-radius:3px; padding:0px 5px; font-size:9px; font-weight:800;"
+                            )
+                elif role == water_role:
+                    badge = self._cam_boxes[role].lbl_qr_badge
+                    if water_active and water_snap is not None:
+                        pix = draw_water_ar_on_pixmap(pix, water_snap, scan_phase=self._ar_scan_phase)
+                        if badge is not None:
+                            if water_snap.triggered:
+                                badge.setText("✓ 已断流")
+                                badge.setStyleSheet(
+                                    "background:#00ff9d; color:#030812; border:1px solid #6ee7b7; "
+                                    "border-radius:3px; padding:0px 5px; font-size:9px; font-weight:900;"
+                                )
+                            elif water_snap.stop_elapsed_s > 0:
+                                badge.setText(f"断流 {water_snap.stop_elapsed_s:.1f}/{water_snap.stop_target_s:.0f}s")
+                                badge.setStyleSheet(
+                                    "background:rgba(255,174,0,46); color:#ffae00; border:1px solid #ffae00; "
+                                    "border-radius:3px; padding:0px 5px; font-size:9px; font-weight:900;"
+                                )
+                            else:
+                                badge.setText(f"水流 {water_snap.flow_score:.0f}%")
+                                badge.setStyleSheet(
+                                    "background:rgba(0,240,255,38); color:#00f0ff; border:1px solid #00f0ff; "
+                                    "border-radius:3px; padding:0px 5px; font-size:9px; font-weight:900;"
+                                )
+                    elif badge is not None:
+                        badge.setText("AR 断流待命" if vai.enable_water_cutoff_detect else "监控模式")
+                        badge.setStyleSheet(
+                            "background:rgba(0,255,157,26); color:#00ff9d; border:1px solid #00ff9d; "
+                            "border-radius:3px; padding:0px 5px; font-size:9px; font-weight:800;"
+                        )
                 lbl.setPixmap(pix)
 
     def _refresh_all_data(self) -> None:

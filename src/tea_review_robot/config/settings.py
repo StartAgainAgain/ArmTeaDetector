@@ -90,6 +90,25 @@ class AIConfig:
 
 
 @dataclass
+class VisionAIConfig:
+    """原茶 YOLO/AR 物体识别与 RM75 D405 取水断流视觉检测配置（插件式，可独立开关）。"""
+    # 1. 原茶 YOLO / 通用 AR 物体识别
+    enable_raw_yolo_ar: bool = True
+    yolo_model_path: str = ""                 # 留空使用内置通用茶球识别；填入 .onnx 或 .pt 自动切换 YOLO 推理
+    yolo_conf_threshold: float = 0.35         # 置信度阈值
+    yolo_class_names: str = "茶球,碎片,茶梗,茶盘"  # ONNX 模型类别名映射（逗号分隔）
+
+    # 2. 取水断流 AI/AR 视觉检测（默认绑定 RM75 腕部 D405）
+    enable_water_cutoff_detect: bool = True
+    water_camera_role: str = "wrist_rm75"     # 默认 RM75 腕部 D405 盯热水器出水口
+    water_roi: List[float] = field(default_factory=lambda: [0.28, 0.16, 0.44, 0.66])  # 归一化 [x, y, w, h]
+    water_min_guard_s: float = 4.0            # 点击取水后最小安全保护时长(秒)，防未出水误判
+    water_flow_threshold: float = 18.0        # 判定存在水流的强度阈值 (0~100)
+    water_stop_confirm_s: float = 3.0         # 连续无水流确认断流时长(秒)，防残滴/水花波动误判
+    water_yolo_class: str = ""                # 可选：若自定义 YOLO 模型含水流类别(如 water_stream)则融合判定
+
+
+@dataclass
 class SampleDef:
     sample_id: str
     label: str
@@ -103,6 +122,7 @@ class AppConfig:
     rules: RulesConfig = field(default_factory=RulesConfig)
     timer: TimerConfig = field(default_factory=TimerConfig)
     ai: AIConfig = field(default_factory=AIConfig)
+    vision_ai: VisionAIConfig = field(default_factory=VisionAIConfig)
     samples: List[SampleDef] = field(
         default_factory=lambda: [
             SampleDef("R", "成交样 (R)", True),
@@ -127,6 +147,10 @@ class AppConfig:
             cfg.timer = TimerConfig(**{k: v for k, v in data["timer"].items() if k in TimerConfig.__dataclass_fields__})
         if "ai" in data:
             cfg.ai = AIConfig(**{k: v for k, v in data["ai"].items() if k in AIConfig.__dataclass_fields__})
+        if "vision_ai" in data:
+            cfg.vision_ai = VisionAIConfig(
+                **{k: v for k, v in data["vision_ai"].items() if k in VisionAIConfig.__dataclass_fields__}
+            )
         if "samples" in data and isinstance(data["samples"], list) and data["samples"]:
             cfg.samples = [
                 SampleDef(**{k: v for k, v in s.items() if k in SampleDef.__dataclass_fields__})
@@ -145,6 +169,8 @@ class ConfigManager:
         self.captures_dir.mkdir(parents=True, exist_ok=True)
         self.records_dir = self.data_dir / "records"
         self.records_dir.mkdir(parents=True, exist_ok=True)
+        self.models_dir = self.data_dir / "models"
+        self.models_dir.mkdir(parents=True, exist_ok=True)
         self.config_path = self.data_dir / "app_config.json"
         self.trajectories_path = self.data_dir / "trajectories.json"
         self.bindings_path = self.data_dir / "bindings.json"
